@@ -110,6 +110,25 @@ class DragDataTest {
     }
 
     @Test
+    void resetFileContentsKeepsAddedFiles() {
+        CefDragData dragData = CefDragData.create();
+        final String path = "/path/to/file1.txt";
+        dragData.addFile(path, "File 1");
+
+        // File contents describe data dragged out of the browser; resetting
+        // them keeps the files being dragged in.
+        dragData.resetFileContents();
+        assertTrue(dragData.isFile());
+        Vector<String> filePaths = new Vector<>();
+        assertTrue(dragData.getFilePaths(filePaths));
+        assertEquals(1, filePaths.size());
+        assertEquals(path, filePaths.get(0));
+
+        // Explicit cleanup to avoid memory leaks.
+        dragData.dispose();
+    }
+
+    @Test
     void createFragment() {
         CefDragData dragData = CefDragData.create();
         assertNotNull(dragData);
