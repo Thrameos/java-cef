@@ -4,19 +4,22 @@
 
 package org.cef.browser;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class CefDevToolsClient implements AutoCloseable {
     private final Map<Integer, CompletableFuture<String>> queuedCommands_ =
             Collections.synchronizedMap(new HashMap<>());
     private final Set<EventListener> eventListeners_ =
             Collections.synchronizedSet(new LinkedHashSet<>());
-    private CefRegistration registration_;
+    private final AtomicReference<CefRegistration> registration_ = new AtomicReference<>();
     private final CefBrowser_N browser_;
 
     /**
@@ -25,10 +28,12 @@ public class CefDevToolsClient implements AutoCloseable {
     CefDevToolsClient(CefBrowser_N browser) {
         this.browser_ = browser;
 
-        registration_ = browser.addDevToolsMessageObserver(new CefDevToolsMessageObserver() {
+        registration_.set(browser.addDevToolsMessageObserver(new CefDevToolsMessageObserver() {
             @Override
             public void onDevToolsMethodResult(
                     CefBrowser browser, int messageId, boolean success, String result) {
+                // Ignore results delivered before close() unregistered the observer.
+                if (isClosed()) return;
                 CompletableFuture<String> future = getQueuedCommand(messageId);
                 if (success) {
                     future.complete(result);
@@ -40,22 +45,33 @@ public class CefDevToolsClient implements AutoCloseable {
 
             @Override
             public void onDevToolsEvent(CefBrowser browser, String method, String parameters) {
+                if (isClosed()) return;
                 for (EventListener eventListener : eventListeners_) {
                     eventListener.onEvent(method, parameters);
                 }
             }
-        });
+        }));
     }
 
     @Override
     public void close() {
-        queuedCommands_.clear();
+        CefRegistration registration = registration_.getAndSet(null);
+        // Unregister the observer now instead of when the registration is finalized.
+        if (registration != null) registration.dispose();
         eventListeners_.clear();
-        registration_ = null;
+
+        List<CompletableFuture<String>> pending;
+        synchronized (queuedCommands_) {
+            pending = new ArrayList<>(queuedCommands_.values());
+            queuedCommands_.clear();
+        }
+        for (CompletableFuture<String> future : pending) {
+            future.completeExceptionally(new DevToolsException("Client is closed"));
+        }
     }
 
     public boolean isClosed() {
-        return registration_ == null;
+        return registration_.get() == null;
     }
 
     private CompletableFuture<String> getQueuedCommand(Integer messageId) {
@@ -102,6 +118,11 @@ public class CefDevToolsClient implements AutoCloseable {
 
         return browser_.executeDevToolsMethod(method, parametersAsJson).thenCompose(messageId -> {
             CompletableFuture<String> queuedCommand = getQueuedCommand(messageId);
+            // The client may have closed while the method was being sent.
+            if (isClosed()) {
+                queuedCommands_.remove(messageId, queuedCommand);
+                queuedCommand.completeExceptionally(new DevToolsException("Client is closed"));
+            }
             return queuedCommand.whenComplete(
                     (result, throwable) -> queuedCommands_.remove(messageId, queuedCommand));
         });
