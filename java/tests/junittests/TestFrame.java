@@ -13,6 +13,7 @@ import org.cef.CefApp;
 import org.cef.CefClient;
 import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
+import org.cef.browser.CefRequestContext;
 import org.cef.callback.CefAuthCallback;
 import org.cef.callback.CefCallback;
 import org.cef.handler.CefCookieAccessFilter;
@@ -108,8 +109,12 @@ class TestFrame extends JFrame implements CefLifeSpanHandler, CefLoadHandler, Ce
     }
 
     protected void createBrowser(String startURL, boolean useOSR) {
+        createBrowser(startURL, useOSR, null /* context */);
+    }
+
+    protected void createBrowser(String startURL, boolean useOSR, CefRequestContext context) {
         assertNull(browser_);
-        browser_ = client_.createBrowser(startURL, useOSR, false /* isTransparent */);
+        browser_ = client_.createBrowser(startURL, useOSR, false /* isTransparent */, context);
         assertNotNull(browser_);
 
         getContentPane().add(browser_.getUIComponent(), BorderLayout.CENTER);
