@@ -151,6 +151,28 @@ class CefRequestTest {
         response.dispose();
     }
 
+    // A null string clears an optional value.
+    @Test
+    void nullOptionalStringsClearValues() {
+        CefRequest request = CefRequest.create();
+        request.setFirstPartyForCookies(URL);
+        assertEquals(URL, request.getFirstPartyForCookies());
+        request.setFirstPartyForCookies(null);
+        assertEquals("", request.getFirstPartyForCookies());
+        request.dispose();
+
+        CefResponse response = CefResponse.create();
+        response.setStatusText("Not Found");
+        response.setMimeType("text/plain");
+        assertEquals("Not Found", response.getStatusText());
+        assertEquals("text/plain", response.getMimeType());
+        response.setStatusText(null);
+        response.setMimeType(null);
+        assertEquals("", response.getStatusText());
+        assertEquals("", response.getMimeType());
+        response.dispose();
+    }
+
     @Test
     void emptyPostDataFileNameIsIgnored() {
         CefPostDataElement element = CefPostDataElement.create();
