@@ -14,8 +14,18 @@ import org.cef.handler.CefFocusHandlerAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.awt.Canvas;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.swing.SwingUtilities;
 
 @ExtendWith(TestSetupExtension.class)
 class FocusHandlerTest {
@@ -50,5 +60,45 @@ class FocusHandlerTest {
         } finally {
             client.dispose();
         }
+    }
+
+    // Exposes focus property changes to the test.
+    private static final class TestFocusManager extends DefaultKeyboardFocusManager {
+        void fireFocusOwnerChange(Object oldValue, Object newValue) {
+            firePropertyChange("focusOwner", oldValue, newValue);
+        }
+    }
+
+    @Test
+    void focusLeavingContainerReleasesBrowserFocus() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            KeyboardFocusManager previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+            TestFocusManager manager = new TestFocusManager();
+            KeyboardFocusManager.setCurrentKeyboardFocusManager(manager);
+            CefClient client = CefApp.getInstance().createClient();
+            try {
+                Component browserUI = new Canvas();
+                List<Boolean> focus = new ArrayList<>();
+                CefBrowser browser =
+                        (CefBrowser) Proxy.newProxyInstance(CefBrowser.class.getClassLoader(),
+                                new Class<?>[] {CefBrowser.class}, (proxy, method, args) -> {
+                                    if (method.getName().equals("getUIComponent")) return browserUI;
+                                    if (method.getName().equals("setFocus"))
+                                        focus.add((Boolean) args[0]);
+                                    return null;
+                                });
+                // The browser is not the container's first child.
+                Container container = new Container();
+                container.add(new Canvas());
+                container.add(browserUI);
+
+                client.onGotFocus(browser);
+                manager.fireFocusOwnerChange(container, new Canvas());
+                assertEquals(Arrays.asList(false), focus);
+            } finally {
+                client.dispose();
+                KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+            }
+        });
     }
 }
