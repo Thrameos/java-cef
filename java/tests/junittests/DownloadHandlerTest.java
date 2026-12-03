@@ -12,23 +12,49 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.cef.CefApp;
 import org.cef.CefClient;
 import org.cef.browser.CefBrowser;
+import org.cef.browser.CefFrame;
 import org.cef.callback.CefBeforeDownloadCallback;
+import org.cef.callback.CefCallback;
 import org.cef.callback.CefDownloadItem;
 import org.cef.callback.CefDownloadItemCallback;
 import org.cef.handler.CefDownloadHandlerAdapter;
+import org.cef.handler.CefResourceHandler;
+import org.cef.handler.CefResourceHandlerAdapter;
+import org.cef.misc.IntRef;
+import org.cef.misc.StringRef;
+import org.cef.network.CefRequest;
+import org.cef.network.CefResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import javax.swing.SwingUtilities;
 
 @ExtendWith(TestSetupExtension.class)
 class DownloadHandlerTest {
+    private static final String URL = "https://download.test/file.bin";
+    private static final String CONTENT = "download content";
+    private static final String MIME_TYPE = "application/octet-stream";
+    private static final String DISPOSITION = "attachment; filename=\"file.bin\"";
+
     @Test
     void forwardsWithoutJavaBrowser() throws Exception {
         SwingUtilities.invokeAndWait(() -> checkDispatch(null));
@@ -115,6 +141,215 @@ class DownloadHandlerTest {
             assertEquals(expected, calls);
         } finally {
             client.dispose();
+        }
+    }
+
+    // Serves a response that stalls after |head| until the request is canceled.
+    private static final class StalledResourceHandler extends CefResourceHandlerAdapter {
+        private final byte[] head_;
+        private final int length_;
+        private boolean sent_ = false;
+        private CefCallback pending_ = null;
+        final AtomicInteger requests = new AtomicInteger();
+
+        StalledResourceHandler(byte[] head, int length) {
+            head_ = head;
+            length_ = length;
+        }
+
+        @Override
+        public boolean processRequest(CefRequest request, CefCallback callback) {
+            requests.incrementAndGet();
+            callback.Continue();
+            return true;
+        }
+
+        @Override
+        public void getResponseHeaders(
+                CefResponse response, IntRef responseLength, StringRef redirectUrl) {
+            responseLength.set(length_);
+            response.setMimeType(MIME_TYPE);
+            response.setStatus(200);
+            HashMap<String, String> headers = new HashMap<>();
+            response.getHeaderMap(headers);
+            headers.put("Content-Disposition", DISPOSITION);
+            response.setHeaderMap(headers);
+        }
+
+        @Override
+        public boolean readResponse(
+                byte[] dataOut, int bytesToRead, IntRef bytesRead, CefCallback callback) {
+            if (sent_) {
+                // Defer the rest of the body until the request is canceled.
+                pending_ = callback;
+                bytesRead.set(0);
+                return true;
+            }
+            System.arraycopy(head_, 0, dataOut, 0, head_.length);
+            bytesRead.set(head_.length);
+            sent_ = true;
+            return true;
+        }
+
+        @Override
+        public void cancel() {
+            release();
+        }
+
+        synchronized void release() {
+            if (pending_ != null) pending_.cancel();
+            pending_ = null;
+        }
+    }
+
+    private static final class DownloadFrame extends TestFrame {
+        final CompletableFuture<List<String>> before = new CompletableFuture<>();
+        final CompletableFuture<Void> closed = new CompletableFuture<>();
+        final AtomicInteger id = new AtomicInteger();
+        final AtomicBoolean inconsistentUpdate = new AtomicBoolean();
+        final AtomicReference<String> lastUpdate = new AtomicReference<>("none");
+        private final CefResourceHandler stalled_;
+
+        DownloadFrame(Path target, CefResourceHandler stalled, CefDownloadHandlerAdapter updates) {
+            stalled_ = stalled;
+            HashMap<String, String> headers = new HashMap<>();
+            headers.put("Content-Disposition", DISPOSITION);
+            if (stalled == null) addResource(URL, CONTENT, MIME_TYPE, headers);
+            client_.addDownloadHandler(new CefDownloadHandlerAdapter() {
+                @Override
+                public boolean onBeforeDownload(CefBrowser browser, CefDownloadItem item,
+                        String suggestedName, CefBeforeDownloadCallback callback) {
+                    id.set(item.getId());
+                    before.complete(Arrays.asList(item.getURL(), suggestedName, item.getMimeType(),
+                            item.getContentDisposition()));
+                    callback.Continue(target.toString(), false);
+                    return true;
+                }
+
+                @Override
+                public void onDownloadUpdated(CefBrowser browser, CefDownloadItem item,
+                        CefDownloadItemCallback callback) {
+                    lastUpdate.set("inProgress=" + item.isInProgress()
+                            + " complete=" + item.isComplete() + " canceled=" + item.isCanceled()
+                            + " received=" + item.getReceivedBytes());
+                    // Chromium may report the new item before onBeforeDownload.
+                    if (!before.isDone()) return;
+                    if (!item.isValid() || item.getId() != id.get()) {
+                        inconsistentUpdate.set(true);
+                        return;
+                    }
+                    updates.onDownloadUpdated(browser, item, callback);
+                }
+            });
+            createBrowser(URL, true /* useOSR */);
+        }
+
+        @Override
+        public CefResourceHandler getResourceHandler(
+                CefBrowser browser, CefFrame frame, CefRequest request) {
+            if (stalled_ != null && request.getURL().equals(URL)) return stalled_;
+            return super.getResourceHandler(browser, frame, request);
+        }
+
+        @Override
+        protected void cleanupTest() {
+            super.cleanupTest();
+            closed.complete(null);
+        }
+
+        void closeAndWait() throws Exception {
+            SwingUtilities.invokeAndWait(this::terminateTest);
+            closed.get(10, TimeUnit.SECONDS);
+            SwingUtilities.invokeAndWait(this::dispose);
+        }
+    }
+
+    private static <T> T runDownload(Path target, CefResourceHandler stalled,
+            CompletableFuture<T> result, CefDownloadHandlerAdapter updates) throws Exception {
+        AtomicReference<DownloadFrame> frame = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> frame.set(new DownloadFrame(target, stalled, updates)));
+        try {
+            assertEquals(Arrays.asList(URL, "file.bin", MIME_TYPE, DISPOSITION),
+                    frame.get().before.get(10, TimeUnit.SECONDS));
+            T value;
+            try {
+                value = result.get(10, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                throw new AssertionError("Last update: " + frame.get().lastUpdate.get(), e);
+            }
+            // Updates use a valid item with the id seen in onBeforeDownload.
+            assertFalse(frame.get().inconsistentUpdate.get());
+            return value;
+        } finally {
+            frame.get().closeAndWait();
+        }
+    }
+
+    @Test
+    void downloadCompletesToChosenPath() throws Exception {
+        Path dir = Files.createTempDirectory("jcef-download");
+        Path target = dir.resolve("saved.bin");
+        CompletableFuture<List<Object>> complete = new CompletableFuture<>();
+        try {
+            List<Object> state =
+                    runDownload(target, null, complete, new CefDownloadHandlerAdapter() {
+                        @Override
+                        public void onDownloadUpdated(CefBrowser browser, CefDownloadItem item,
+                                CefDownloadItemCallback callback) {
+                            if (!item.isComplete()) return;
+                            complete.complete(
+                                    Arrays.asList(item.getFullPath(), item.getReceivedBytes(),
+                                            item.getTotalBytes(), item.getPercentComplete(),
+                                            item.isInProgress(), item.isCanceled()));
+                        }
+                    });
+            long length = CONTENT.length();
+            assertEquals(
+                    Arrays.asList(target.toString(), length, length, 100, false, false), state);
+            assertEquals(CONTENT, new String(Files.readAllBytes(target), StandardCharsets.UTF_8));
+        } finally {
+            deleteRecursively(dir);
+        }
+    }
+
+    @Test
+    void cancelStopsInProgressDownload() throws Exception {
+        Path dir = Files.createTempDirectory("jcef-download");
+        Path target = dir.resolve("saved.bin");
+        byte[] head = CONTENT.getBytes(StandardCharsets.UTF_8);
+        CompletableFuture<List<Object>> canceled = new CompletableFuture<>();
+        // Canceling discards the partial file and resets the received count, so record it first.
+        AtomicLong receivedAtCancel = new AtomicLong(-1);
+        StalledResourceHandler handler = new StalledResourceHandler(head, 2 * head.length);
+        try {
+            List<Object> state =
+                    runDownload(target, handler, canceled, new CefDownloadHandlerAdapter() {
+                        @Override
+                        public void onDownloadUpdated(CefBrowser browser, CefDownloadItem item,
+                                CefDownloadItemCallback callback) {
+                            if (item.isCanceled()) {
+                                canceled.complete(
+                                        Arrays.asList(receivedAtCancel.get(), item.getTotalBytes(),
+                                                item.isInProgress(), item.isComplete()));
+                            } else if (item.isInProgress() && item.getReceivedBytes() > 0
+                                    && receivedAtCancel.compareAndSet(
+                                            -1, item.getReceivedBytes())) {
+                                callback.cancel();
+                            }
+                        }
+                    });
+            assertEquals(Arrays.asList((long) head.length, 2L * head.length, false, false), state);
+            assertEquals(1, handler.requests.get());
+        } finally {
+            handler.release();
+            deleteRecursively(dir);
+        }
+    }
+
+    // Chromium removes partial files asynchronously, so tolerate late changes.
+    private static void deleteRecursively(Path dir) throws IOException {
+        try (Stream<Path> paths = Files.walk(dir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
         }
     }
 }
