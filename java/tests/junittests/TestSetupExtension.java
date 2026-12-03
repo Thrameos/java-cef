@@ -11,6 +11,7 @@ import org.cef.CefApp.CefAppState;
 import org.cef.CefSettings;
 import org.cef.OS;
 import org.cef.browser.CefRequestContext;
+import org.cef.callback.CefCommandLine;
 import org.cef.handler.CefAppHandlerAdapter;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -67,6 +68,14 @@ public class TestSetupExtension
         }
 
         CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
+            @Override
+            public void onBeforeCommandLineProcessing(
+                    String processType, CefCommandLine commandLine) {
+                super.onBeforeCommandLineProcessing(processType, commandLine);
+                // The command line is only valid during this callback.
+                CefCommandLineTest.exerciseCommandLine(processType, commandLine);
+            }
+
             @Override
             public void stateHasChanged(org.cef.CefApp.CefAppState state) {
                 if (state == CefAppState.TERMINATED) {
