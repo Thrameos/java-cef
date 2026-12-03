@@ -6,12 +6,13 @@ package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import org.cef.network.CefPostDataElement;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-// Exercise byte-array bounds handling.
+// Exercise element types and byte-array bounds handling.
 @ExtendWith(TestSetupExtension.class)
 class CefPostDataElementTest {
     @Test
@@ -46,6 +47,34 @@ class CefPostDataElementTest {
         byte[] out = new byte[2];
         assertEquals(2, element.getBytes(1024 * 1024, out));
         assertArrayEquals(new byte[] {1, 2}, out);
+        element.dispose();
+    }
+
+    @Test
+    void newElementIsEmptyAndWritable() {
+        CefPostDataElement element = CefPostDataElement.create();
+        assertFalse(element.isReadOnly());
+        assertEquals(CefPostDataElement.Type.PDE_TYPE_EMPTY, element.getType());
+        element.dispose();
+    }
+
+    @Test
+    void setToFileStoresPath() {
+        CefPostDataElement element = CefPostDataElement.create();
+        element.setToFile("/no/such/upload.bin");
+        assertEquals(CefPostDataElement.Type.PDE_TYPE_FILE, element.getType());
+        assertEquals("/no/such/upload.bin", element.getFile());
+        element.setToEmpty();
+        assertEquals(CefPostDataElement.Type.PDE_TYPE_EMPTY, element.getType());
+        element.dispose();
+    }
+
+    @Test
+    void setToBytesWithEmptyArray() {
+        CefPostDataElement element = CefPostDataElement.create();
+        element.setToBytes(0, new byte[0]);
+        assertEquals(CefPostDataElement.Type.PDE_TYPE_BYTES, element.getType());
+        assertEquals(0, element.getBytesCount());
         element.dispose();
     }
 }
