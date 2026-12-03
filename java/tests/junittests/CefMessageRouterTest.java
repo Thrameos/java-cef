@@ -248,6 +248,46 @@ class CefMessageRouterTest {
     }
 
     @Test
+    void persistentQueryCanSucceedRepeatedly() throws Exception {
+        CefMessageRouter router = CefMessageRouter.create();
+        QueryHandler handler = new QueryHandler() {
+            @Override
+            protected boolean handle(String request, CefQueryCallback callback) {
+                assertTrue(callback.isPersistent());
+                callback.success("update1");
+                // Later updates are sent after onQuery has returned.
+                SwingUtilities.invokeLater(() -> {
+                    callback.success(ByteBuffer.wrap("update2".getBytes(StandardCharsets.UTF_8)));
+                    callback.success("update3");
+                    callback.failure(1, "done");
+                });
+                return true;
+            }
+        };
+        assertTrue(router.addHandler(handler, true));
+        try {
+            runPage("await new Promise((ok,bad)=>{let count=0;window.cefQuery({"
+                            + "request:'subscribe',persistent:true,onSuccess:response=>{"
+                            + "if(typeof response!=='string')"
+                            + "response=new TextDecoder().decode(response);"
+                            + "if(response!=='update'+(++count))bad(response)},"
+                            + "onFailure:code=>count===3&&code===1?ok():bad(code)})})",
+                    router);
+            assertNull(handler.failure.get());
+            assertEquals(1, handler.queries.get());
+        } finally {
+            router.removeHandler(handler);
+            router.dispose();
+        }
+    }
+
+    @Test
+    void createRejectsConfigWithoutFunctionNames() {
+        assertNull(CefMessageRouter.create(new CefMessageRouterConfig("", "cancel")));
+        assertNull(CefMessageRouter.create(new CefMessageRouterConfig("query", "")));
+    }
+
+    @Test
     void createAddRemoveHandlerWithoutABrowser() {
         CefMessageRouter router = CefMessageRouter.create();
         assertNotNull(router);
