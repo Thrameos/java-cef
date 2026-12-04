@@ -11,6 +11,7 @@ import org.cef.CefApp.CefAppState;
 import org.cef.CefSettings;
 import org.cef.OS;
 import org.cef.browser.CefRequestContext;
+import org.cef.callback.CefSchemeRegistrar;
 import org.cef.handler.CefAppHandlerAdapter;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -73,6 +74,12 @@ public class TestSetupExtension
                     // Signal completion of CEF shutdown.
                     countdown_.countDown();
                 }
+            }
+
+            @Override
+            public void onRegisterCustomSchemes(CefSchemeRegistrar registrar) {
+                // The registrar is only valid during this callback.
+                SchemeHandlerTest.registerCustomSchemes(registrar);
             }
         });
 
