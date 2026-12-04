@@ -29,6 +29,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -208,5 +209,29 @@ class CefURLRequestTest {
         assertSame(first, client.awaitComplete());
         CefURLRequest second = CefURLRequest.create(createRequest(UNKNOWN_SCHEME_URL), client);
         assertSame(second, client.awaitComplete());
+    }
+
+    @Test
+    void canceledRequestCanBeQueriedFromCallback() throws Exception {
+        CompletionClient canceled = new CompletionClient();
+        CompletableFuture<CefURLRequest> created = new CompletableFuture<>();
+        CompletionClient first = new CompletionClient() {
+            @Override
+            public void onRequestComplete(CefURLRequest request) {
+                // Client callbacks run on the thread that created the request,
+                // so this request is still pending when canceled.
+                CefURLRequest pending =
+                        CefURLRequest.create(createRequest(UNKNOWN_SCHEME_URL), canceled);
+                created.complete(pending);
+                pending.cancel();
+                super.onRequestComplete(request);
+            }
+        };
+        CefURLRequest.create(createRequest(UNKNOWN_SCHEME_URL), first);
+        first.awaitComplete();
+
+        assertSame(created.get(TIMEOUT_SECONDS, TimeUnit.SECONDS), canceled.awaitComplete());
+        assertEquals(CefURLRequest.Status.UR_CANCELED, canceled.status);
+        assertEquals(ErrorCode.ERR_ABORTED, canceled.error);
     }
 }
