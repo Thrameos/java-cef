@@ -17,6 +17,7 @@ import org.cef.callback.CefContextMenuParams.TypeFlags;
 import org.cef.callback.CefMenuModel;
 import org.cef.callback.CefMenuModel.MenuItemType;
 import org.cef.handler.CefContextMenuHandlerAdapter;
+import org.cef.handler.CefDisplayHandlerAdapter;
 import org.cef.misc.BoolRef;
 import org.cef.misc.IntRef;
 import org.junit.jupiter.api.Test;
@@ -40,25 +41,35 @@ class CefContextMenuTest {
     private static final String URL = "https://contextmenu.test/page.html";
     private static final int X = 50;
     private static final int Y = 40;
+    private static final String FRAME_URL = "https://contextmenu.test/frame.html";
+
+    private interface MenuCheck {
+        void check(CefContextMenuParams params, CefMenuModel model);
+    }
 
     private static final class ContextMenuFrame extends TestFrame {
         final CompletableFuture<Void> loaded = new CompletableFuture<>();
+        final CompletableFuture<Void> scriptDone = new CompletableFuture<>();
         final CompletableFuture<Void> menuChecked = new CompletableFuture<>();
         final CompletableFuture<Void> closed = new CompletableFuture<>();
         private Timer clickTimer_;
 
-        ContextMenuFrame() {
+        ContextMenuFrame(String body, MenuCheck check) {
             setAutoRequestFocus(false);
             setFocusableWindowState(false);
+            client_.addDisplayHandler(new CefDisplayHandlerAdapter() {
+                @Override
+                public void onTitleChange(CefBrowser browser, String title) {
+                    if ("script-done".equals(title)) scriptDone.complete(null);
+                }
+            });
             client_.addContextMenuHandler(new CefContextMenuHandlerAdapter() {
                 @Override
                 public void onBeforeContextMenu(CefBrowser browser, CefFrame frame,
                         CefContextMenuParams params, CefMenuModel model) {
                     try {
                         if (menuChecked.isDone()) return;
-                        checkParams(params);
-                        checkModel(model);
-                        checkModelByIndex(model);
+                        check.check(params, model);
                         menuChecked.complete(null);
                     } catch (Throwable failure) {
                         menuChecked.completeExceptionally(failure);
@@ -68,10 +79,13 @@ class CefContextMenuTest {
                     }
                 }
             });
-            // An empty page so the click target is always the page itself.
             addResource(URL,
-                    "<html><head><style>html,body{margin:0;height:100%}</style></head>"
-                            + "<body></body></html>",
+                    "<html><head><meta charset='utf-8'>"
+                            + "<style>html,body{margin:0;height:100%}</style></head>"
+                            + "<body>" + body + "</body></html>",
+                    "text/html");
+            addResource(FRAME_URL,
+                    "<html><head><meta charset='utf-8'></head><body>frame</body></html>",
                     "text/html");
             createBrowser(URL, true /* useOSR */);
         }
@@ -240,12 +254,18 @@ class CefContextMenuTest {
         assertFalse(model.hasAcceleratorAt(1));
     }
 
-    @Test
-    void rightClickProvidesParamsAndEditableModel() throws Exception {
+    // Right-clicks the page and runs the check from onBeforeContextMenu().
+    private static void rightClick(String body, String script, MenuCheck check) throws Exception {
         AtomicReference<ContextMenuFrame> frame = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> frame.set(new ContextMenuFrame()));
+        SwingUtilities.invokeAndWait(() -> frame.set(new ContextMenuFrame(body, check)));
         try {
             frame.get().loaded.get(10, TimeUnit.SECONDS);
+            if (script != null) {
+                // Run the script before the right-click.
+                frame.get().browser_.executeJavaScript(
+                        script + "document.title='script-done';", URL, 0);
+                frame.get().scriptDone.get(10, TimeUnit.SECONDS);
+            }
             frame.get().startRightClicks();
             frame.get().menuChecked.get(10, TimeUnit.SECONDS);
         } catch (ExecutionException e) {
@@ -255,5 +275,94 @@ class CefContextMenuTest {
         } finally {
             if (frame.get() != null) frame.get().closeAndWait();
         }
+    }
+
+    @Test
+    void rightClickProvidesParamsAndEditableModel() throws Exception {
+        rightClick("", null, (params, model) -> {
+            checkParams(params);
+            checkModel(model);
+            checkModelByIndex(model);
+        });
+    }
+
+    private static final String LINK_URL = "https://contextmenu.test/link.html";
+    // A 4x4 red PNG.
+    private static final String PNG_URL = "data:image/png;base64,"
+            + "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0"
+            + "AAAAAElFTkSuQmCC";
+
+    private static boolean hasFlag(int flags, int flag) {
+        return (flags & flag) != 0;
+    }
+
+    @Test
+    void rightClickOnLink() throws Exception {
+        rightClick("<a href='" + LINK_URL + "' style='display:block;height:100%'>link</a>", null,
+                (params, model) -> {
+                    assertTrue(hasFlag(params.getTypeFlags(), TypeFlags.CM_TYPEFLAG_LINK));
+                    assertEquals(LINK_URL, params.getLinkUrl());
+                    assertEquals(LINK_URL, params.getUnfilteredLinkUrl());
+                    assertEquals("", params.getSourceUrl());
+                    assertFalse(params.hasImageContents());
+                    assertEquals(URL, params.getFrameUrl());
+                    assertEquals("UTF-8", params.getFrameCharset());
+                });
+    }
+
+    @Test
+    void rightClickOnImage() throws Exception {
+        rightClick("<img src='" + PNG_URL + "' style='width:200px;height:200px'>", null,
+                (params, model) -> {
+                    assertTrue(hasFlag(params.getTypeFlags(), TypeFlags.CM_TYPEFLAG_MEDIA));
+                    assertFalse(hasFlag(params.getTypeFlags(), TypeFlags.CM_TYPEFLAG_LINK));
+                    assertEquals(MediaType.CM_MEDIATYPE_IMAGE, params.getMediaType());
+                    assertEquals(PNG_URL, params.getSourceUrl());
+                    assertTrue(params.hasImageContents());
+                    assertFalse(hasFlag(params.getMediaStateFlags(),
+                            CefContextMenuParams.MediaStateFlags.CM_MEDIAFLAG_ERROR));
+                });
+    }
+
+    @Test
+    void rightClickOnSelection() throws Exception {
+        rightClick("<p style='font-size:60px;margin:0'>Selected words</p>",
+                "getSelection().selectAllChildren(document.body);", (params, model) -> {
+                    assertTrue(hasFlag(params.getTypeFlags(), TypeFlags.CM_TYPEFLAG_SELECTION));
+                    assertEquals("Selected words", params.getSelectionText());
+                    assertFalse(params.isEditable());
+                    assertTrue(hasFlag(params.getEditStateFlags(),
+                            CefContextMenuParams.EditStateFlags.CM_EDITFLAG_CAN_COPY));
+                    assertFalse(hasFlag(params.getEditStateFlags(),
+                            CefContextMenuParams.EditStateFlags.CM_EDITFLAG_CAN_CUT));
+                });
+    }
+
+    @Test
+    void rightClickOnEditableText() throws Exception {
+        // Large text, so the click lands on the selected text.
+        rightClick("<textarea id='t' style='width:400px;height:200px;font-size:60px'>"
+                        + "Edit me</textarea>",
+                "t.focus();t.select();", (params, model) -> {
+                    assertTrue(hasFlag(params.getTypeFlags(), TypeFlags.CM_TYPEFLAG_EDITABLE));
+                    assertTrue(params.isEditable());
+                    assertEquals("Edit me", params.getSelectionText());
+                    int editFlags = params.getEditStateFlags();
+                    assertTrue(hasFlag(
+                            editFlags, CefContextMenuParams.EditStateFlags.CM_EDITFLAG_CAN_CUT));
+                    assertTrue(hasFlag(
+                            editFlags, CefContextMenuParams.EditStateFlags.CM_EDITFLAG_CAN_DELETE));
+                });
+    }
+
+    @Test
+    void rightClickInSubframe() throws Exception {
+        rightClick("<iframe src='" + FRAME_URL
+                        + "' style='border:0;width:300px;height:200px'></iframe>",
+                null, (params, model) -> {
+                    assertEquals(URL, params.getPageUrl());
+                    assertEquals(FRAME_URL, params.getFrameUrl());
+                    assertEquals("UTF-8", params.getFrameCharset());
+                });
     }
 }
