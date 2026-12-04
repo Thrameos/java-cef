@@ -234,4 +234,20 @@ class CefURLRequestTest {
         assertEquals(CefURLRequest.Status.UR_CANCELED, canceled.status);
         assertEquals(ErrorCode.ERR_ABORTED, canceled.error);
     }
+
+    @Test
+    void completedRequestCanBeDisposedOnAnyThread() throws Exception {
+        // CEF's OnComplete() holds its own reference to the request while the
+        // Java callback runs. If this thread releases first, CEF drops the last
+        // reference on the UI thread and nothing fails. Repeat so that this
+        // thread releases the last reference at least once.
+        for (int i = 0; i < 20; ++i) {
+            Client client = new Client();
+            CefURLRequest request = CefURLRequest.create(createRequest(UNKNOWN_SCHEME_URL), client);
+            assertTrue(client.complete.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            // This thread did not create the native request.
+            request.dispose();
+            assertNull(request.getRequestStatus());
+        }
+    }
 }
