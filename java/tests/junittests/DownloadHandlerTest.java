@@ -6,6 +6,7 @@ package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +36,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -54,6 +56,9 @@ class DownloadHandlerTest {
     private static final String CONTENT = "download content";
     private static final String MIME_TYPE = "application/octet-stream";
     private static final String DISPOSITION = "attachment; filename=\"file.bin\"";
+    // Allowed difference between CEF's and Java's clocks, which can have a
+    // coarse granularity on Windows.
+    private static final long CLOCK_SLACK_MS = 5000;
 
     @Test
     void forwardsWithoutJavaBrowser() throws Exception {
@@ -290,6 +295,9 @@ class DownloadHandlerTest {
         Path dir = Files.createTempDirectory("jcef-download");
         Path target = dir.resolve("saved.bin");
         CompletableFuture<List<Object>> complete = new CompletableFuture<>();
+        AtomicReference<Date> startTime = new AtomicReference<>();
+        AtomicReference<Date> endTime = new AtomicReference<>();
+        long before = System.currentTimeMillis() - CLOCK_SLACK_MS;
         try {
             List<Object> state =
                     runDownload(target, null, complete, new CefDownloadHandlerAdapter() {
@@ -297,15 +305,26 @@ class DownloadHandlerTest {
                         public void onDownloadUpdated(CefBrowser browser, CefDownloadItem item,
                                 CefDownloadItemCallback callback) {
                             if (!item.isComplete()) return;
-                            complete.complete(
-                                    Arrays.asList(item.getFullPath(), item.getReceivedBytes(),
-                                            item.getTotalBytes(), item.getPercentComplete(),
-                                            item.isInProgress(), item.isCanceled()));
+                            startTime.set(item.getStartTime());
+                            endTime.set(item.getEndTime());
+                            complete.complete(Arrays.asList(item.getFullPath(),
+                                    item.getReceivedBytes(), item.getTotalBytes(),
+                                    item.getPercentComplete(), item.isInProgress(),
+                                    item.isCanceled(), item.getSuggestedFileName()));
                         }
                     });
+            long after = System.currentTimeMillis() + CLOCK_SLACK_MS;
             long length = CONTENT.length();
+            // Chromium only suggests a file name from a download attribute, not
+            // from the Content-Disposition header.
             assertEquals(
-                    Arrays.asList(target.toString(), length, length, 100, false, false), state);
+                    Arrays.asList(target.toString(), length, length, 100, false, false, ""), state);
+            // The download started and ended during the test.
+            assertNotNull(startTime.get());
+            assertNotNull(endTime.get());
+            assertTrue(before <= startTime.get().getTime(), startTime.get().toString());
+            assertTrue(startTime.get().getTime() <= endTime.get().getTime());
+            assertTrue(endTime.get().getTime() <= after, endTime.get().toString());
             assertEquals(CONTENT, new String(Files.readAllBytes(target), StandardCharsets.UTF_8));
         } finally {
             deleteRecursively(dir);
