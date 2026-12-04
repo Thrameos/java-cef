@@ -200,4 +200,13 @@ class CefURLRequestTest {
     void invalidUrlIsRejected() {
         assertNull(CefURLRequest.create(createRequest("not a url"), new CompletionClient()));
     }
+
+    @Test
+    void sharedClientReceivesEachRequest() throws Exception {
+        CompletionClient client = new CompletionClient();
+        CefURLRequest first = CefURLRequest.create(createRequest(UNKNOWN_SCHEME_URL), client);
+        assertSame(first, client.awaitComplete());
+        CefURLRequest second = CefURLRequest.create(createRequest(UNKNOWN_SCHEME_URL), client);
+        assertSame(second, client.awaitComplete());
+    }
 }
