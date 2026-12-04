@@ -5,6 +5,7 @@
 package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -19,7 +20,10 @@ import org.cef.handler.CefLoadHandler.ErrorCode;
 import org.cef.handler.CefResourceHandlerAdapter;
 import org.cef.misc.IntRef;
 import org.cef.misc.StringRef;
+import org.cef.network.CefPostData;
+import org.cef.network.CefPostDataElement;
 import org.cef.network.CefRequest;
+import org.cef.network.CefRequest.CefUrlRequestFlags;
 import org.cef.network.CefResponse;
 import org.cef.network.CefURLRequest;
 import org.junit.jupiter.api.Test;
@@ -43,6 +47,7 @@ class CefURLRequestTest {
 
     // No handler exists for this scheme, so requests fail without network access.
     private static final String UNKNOWN_SCHEME_URL = "jcef-unknown-scheme://url-request.test/";
+    private static final byte[] UPLOAD = "upload-data".getBytes(StandardCharsets.UTF_8);
     private static final long TIMEOUT_SECONDS = 10;
 
     private static class FixedContentHandler extends CefResourceHandlerAdapter {
@@ -248,6 +253,35 @@ class CefURLRequestTest {
             // This thread did not create the native request.
             request.dispose();
             assertNull(request.getRequestStatus());
+        }
+    }
+
+    @Test
+    void uploadProgressAndNoDownloadDataFlags() throws Exception {
+        CefApp.getInstance().registerSchemeHandlerFactory("https", DOMAIN,
+                (browser, frame, schemeName, request) -> new FixedContentHandler());
+        try {
+            CefRequest request = createRequest("https://" + DOMAIN + "/upload");
+            request.setMethod("POST");
+            request.setFlags(CefUrlRequestFlags.UR_FLAG_REPORT_UPLOAD_PROGRESS
+                    | CefUrlRequestFlags.UR_FLAG_NO_DOWNLOAD_DATA);
+            CefPostDataElement element = CefPostDataElement.create();
+            element.setToBytes(UPLOAD.length, UPLOAD);
+            CefPostData postData = CefPostData.create();
+            postData.addElement(element);
+            request.setPostData(postData);
+
+            CompletionClient client = new CompletionClient();
+            CefURLRequest urlRequest = CefURLRequest.create(request, client);
+            assertSame(urlRequest, client.awaitComplete());
+            assertEquals(CefURLRequest.Status.UR_SUCCESS, client.status);
+            // Upload progress reaches the whole body, and no data is delivered.
+            List<String> events = client.events;
+            assertTrue(events.contains("upload " + UPLOAD.length + "/" + UPLOAD.length),
+                    events.toString());
+            assertFalse(events.contains("data"), events.toString());
+        } finally {
+            CefApp.getInstance().clearSchemeHandlerFactories();
         }
     }
 }
