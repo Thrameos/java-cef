@@ -34,12 +34,13 @@ class CefURLRequest_N extends CefURLRequest implements CefNative {
         // keep a reference to the request and client objects.
         CefURLRequest_N result = new CefURLRequest_N(request, client);
         try {
-            result.N_Create(request, client);
+            // The client may already have disposed |result|, so don't use its
+            // handle to check for success.
+            if (result.N_Create(request, client)) return result;
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();
         }
-        if (result.N_CefHandle == 0) return null;
-        return result;
+        return null;
     }
 
     @Override
@@ -100,7 +101,7 @@ class CefURLRequest_N extends CefURLRequest implements CefNative {
         }
     }
 
-    private final native void N_Create(CefRequest request, CefURLRequestClient client);
+    private final native boolean N_Create(CefRequest request, CefURLRequestClient client);
     private final native void N_Dispose(long self);
     private final native Status N_GetRequestStatus(long self);
     private final native ErrorCode N_GetRequestError(long self);
