@@ -16,11 +16,12 @@ concurrency:
 
 jobs:
   linux:
-    name: focus test x15 (${{ matrix.variant }})
+    name: full suite x4 (${{ matrix.variant }} ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
         variant: [original, fixed]
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -71,23 +72,20 @@ jobs:
       - name: Compile Java
         run: tools/compile.sh linux64
 
-      - name: Run BrowserFocusTest 15 times
+      - name: Run the full suite 4 times
         run: |
           Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp &
           export DISPLAY=:99
           sleep 2
           icewm &
           eval "$(dbus-launch --sh-syntax)"
-          L=$PWD/jcef_build/native/Release
-          CP=out/linux64; for j in third_party/jogamp/jar/*.jar; do CP=$j:$CP; done
-          pass=0
-          for i in $(seq 15); do
-            if LD_LIBRARY_PATH=$L LD_PRELOAD=libcef.so timeout 120 java -Djava.library.path=$L \
-                -jar third_party/junit/junit-platform-console-standalone-*.jar -cp "$CP" \
-                --disable-banner --select-class tests.junittests.BrowserFocusTest > run$i.log 2>&1; then
-              pass=$((pass+1)); echo "run $i pass"
-            else
-              echo "run $i FAIL"; grep -aE "=>|BrowserFocusTest.java:|tests (successful|failed)|FATAL" run$i.log | head -8
-            fi
+          bad=0
+          for i in $(seq 4); do
+            timeout 400 tools/run_tests.sh linux64 Release > run$i.log 2>&1 || true
+            sed -i 's/\x1b\[[0-9;]*m//g' run$i.log
+            ok=$(grep -aoE "[0-9]+ tests successful" run$i.log || echo "no summary")
+            if grep -aqE "clearingOtherBrowserFocus.*✔" run$i.log; then f=pass; else f=FAIL; bad=$((bad+1)); fi
+            echo "ROW ${{ matrix.variant }} shard${{ matrix.shard }} run$i focus=$f [$ok]"
+            grep -aE "✘|BrowserFocusTest.java:|multiple title: (CLICKED|STATE:1)|FATAL" run$i.log | head -8 || true
           done
-          echo "RESULT ${{ matrix.variant }}: $pass/15 passed"
+          echo "RESULT ${{ matrix.variant }}: $bad/4 focus failures"
