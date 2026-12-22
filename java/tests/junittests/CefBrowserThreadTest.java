@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.swing.SwingUtilities;
 
@@ -80,6 +81,31 @@ class CefBrowserThreadTest {
             assertEquals(2.0, zoom);
         } finally {
             frame.closeAndWait();
+        }
+    }
+
+    // Browser getters called off the UI thread while the browser closes must not
+    // dereference a missing main frame: CEF's GetMainFrame() returns null once
+    // the browser is closing.
+    @Test
+    void getUrlWhileClosing() throws Exception {
+        for (int iteration = 0; iteration < 50; ++iteration) {
+            LoadedFrame frame = new LoadedFrame();
+            CefBrowser browser = frame.awaitLoaded();
+            AtomicBoolean stop = new AtomicBoolean(false);
+            Thread[] pollers = new Thread[16];
+            for (int i = 0; i < pollers.length; ++i) {
+                pollers[i] = new Thread(() -> {
+                    while (!stop.get()) browser.getURL();
+                });
+                pollers[i].start();
+            }
+            try {
+                frame.closeAndWait();
+            } finally {
+                stop.set(true);
+                for (Thread poller : pollers) poller.join(10000);
+            }
         }
     }
 }
