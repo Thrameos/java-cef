@@ -77,4 +77,28 @@ class CefAppLifecycleTest {
                 "root_cache_path from getInstance(settings) was not used; home has "
                         + java.util.Arrays.toString(home.resolve("config").toFile().list()));
     }
+
+    @Test
+    void createClientThrowsWhenInitializationFails(@TempDir Path tmp) throws Exception {
+        Path cache = tmp.resolve("cache");
+        Path home = tmp.resolve("home");
+        home.toFile().mkdirs();
+        // A first process holds the root_cache_path singleton lock, so
+        // CefInitialize() in the second process returns false.
+        Process holder = child(home, "hold", cache.toString()).start();
+        try {
+            BufferedReader r = new BufferedReader(
+                    new InputStreamReader(holder.getInputStream(), StandardCharsets.UTF_8));
+            String line;
+            List<String> holderOut = new ArrayList<>();
+            while ((line = r.readLine()) != null && !line.startsWith("READY")) holderOut.add(line);
+            assertEquals("READY INITIALIZED", line, String.join("\n", holderOut));
+
+            List<String> out = run(child(home, "init-fail", cache.toString()).start());
+            assertEquals("threw state=INITIALIZATION_FAILED", find(out, "RESULT "));
+        } finally {
+            holder.getOutputStream().close();
+            if (!holder.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) holder.destroyForcibly();
+        }
+    }
 }
