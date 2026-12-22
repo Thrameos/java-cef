@@ -16,12 +16,12 @@ concurrency:
 
 jobs:
   linux:
-    name: full suite x4 (${{ matrix.variant }} ${{ matrix.shard }})
+    name: cold full suite (${{ matrix.variant }} ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        variant: [original, fixed]
-        shard: [1, 2, 3, 4]
+        variant: [fixed]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -80,7 +80,7 @@ jobs:
           icewm &
           eval "$(dbus-launch --sh-syntax)"
           bad=0
-          for i in $(seq 4); do
+          for i in 1; do
             timeout 400 tools/run_tests.sh linux64 Release > run$i.log 2>&1 || true
             sed -i 's/\x1b\[[0-9;]*m//g' run$i.log
             ok=$(grep -aoE "[0-9]+ tests successful" run$i.log || echo "no summary")
@@ -88,4 +88,4 @@ jobs:
             echo "ROW ${{ matrix.variant }} shard${{ matrix.shard }} run$i focus=$f [$ok]"
             grep -aE "✘|BrowserFocusTest.java:|multiple title: (CLICKED|STATE:1)|FATAL" run$i.log | head -8 || true
           done
-          echo "RESULT ${{ matrix.variant }}: $bad/4 focus failures"
+          echo "RESULT ${{ matrix.variant }}: $bad/1 focus failures"
