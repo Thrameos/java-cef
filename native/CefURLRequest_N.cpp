@@ -128,7 +128,7 @@ CefRefPtr<URLRequest> GetSelf(jlong self) {
 
 }  // namespace
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_org_cef_network_CefURLRequest_1N_N_1Create(JNIEnv* env,
                                                 jobject obj,
                                                 jobject jrequest,
@@ -137,15 +137,20 @@ Java_org_cef_network_CefURLRequest_1N_N_1Create(JNIEnv* env,
   requestObj.SetHandle(jrequest, false /* should_delete */);
   CefRefPtr<CefRequest> request = requestObj.GetCefObject();
   if (!request)
-    return;
+    return JNI_FALSE;
 
   CefRefPtr<URLRequestClient> client =
       URLRequestClient::Create(env, jRequestClient, obj);
 
   CefRefPtr<URLRequest> urlRequest = new URLRequest(TID_UI, request, client);
-  if (!urlRequest->Create())
-    return;
+  // Set the handle before starting the request. The client can be called on
+  // the UI thread, and use or dispose |obj|, before Create() returns here.
   SetCefForJNIObject(env, obj, urlRequest.get(), kCefClassName);
+  if (!urlRequest->Create()) {
+    SetCefForJNIObject<URLRequest>(env, obj, nullptr, kCefClassName);
+    return JNI_FALSE;
+  }
+  return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL

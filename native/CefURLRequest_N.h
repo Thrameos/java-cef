@@ -11,12 +11,13 @@ extern "C" {
  * Class:     org_cef_network_CefURLRequest_N
  * Method:    N_Create
  * Signature:
- * (Lorg/cef/network/CefRequest;Lorg/cef/callback/CefURLRequestClient;)V
+ * (Lorg/cef/network/CefRequest;Lorg/cef/callback/CefURLRequestClient;)Z
  */
-JNIEXPORT void JNICALL Java_org_cef_network_CefURLRequest_1N_N_1Create(JNIEnv*,
-                                                                       jobject,
-                                                                       jobject,
-                                                                       jobject);
+JNIEXPORT jboolean JNICALL
+Java_org_cef_network_CefURLRequest_1N_N_1Create(JNIEnv*,
+                                                jobject,
+                                                jobject,
+                                                jobject);
 
 /*
  * Class:     org_cef_network_CefURLRequest_N
