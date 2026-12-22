@@ -1,0 +1,55 @@
+// Copyright (c) 2026 The Chromium Embedded Framework Authors. All rights
+// reserved. Use of this source code is governed by a BSD-style license that
+// can be found in the LICENSE file.
+
+package tests.junittests;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.cef.browser.CefMessageRouter;
+import org.cef.handler.CefMessageRouterHandler;
+import org.cef.handler.CefMessageRouterHandlerAdapter;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+// removeHandler() returns true only if the handler was removed.
+@ExtendWith(TestSetupExtension.class)
+class RemoveHandlerResultTest {
+    @Test
+    void handlerOfOtherRouterIsNotRemoved() {
+        CefMessageRouter first = CefMessageRouter.create();
+        CefMessageRouter second = CefMessageRouter.create();
+        CefMessageRouterHandler handler = new CefMessageRouterHandlerAdapter() {};
+        try {
+            assertTrue(first.addHandler(handler, true));
+            assertFalse(second.removeHandler(handler), "The second router never had the handler");
+        } finally {
+            first.removeHandler(handler);
+            first.dispose();
+            second.dispose();
+        }
+    }
+
+    @Test
+    void unregisteredHandlerIsNotRemoved() {
+        CefMessageRouter router = CefMessageRouter.create();
+        try {
+            assertFalse(router.removeHandler(new CefMessageRouterHandlerAdapter() {}));
+        } finally {
+            router.dispose();
+        }
+    }
+
+    @Test
+    void registeredHandlerIsRemoved() {
+        CefMessageRouter router = CefMessageRouter.create();
+        CefMessageRouterHandler handler = new CefMessageRouterHandlerAdapter() {};
+        try {
+            assertTrue(router.addHandler(handler, true));
+            assertTrue(router.removeHandler(handler));
+        } finally {
+            router.dispose();
+        }
+    }
+}
