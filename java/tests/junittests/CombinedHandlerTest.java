@@ -18,6 +18,8 @@ import org.cef.handler.CefMessageRouterHandlerAdapter;
 import org.cef.network.CefRequest;
 import org.cef.network.CefURLRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.File;
 import java.lang.management.ManagementFactory;
@@ -29,11 +31,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
 // One object can serve as message router handler and as URL request client.
 class CombinedHandlerTest {
     @Test
+    @DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
     void combinedHandler() throws Exception {
         assertTrue(
                 runChild("combined").contains("RESULT completed"), "The request did not complete");
@@ -41,6 +45,7 @@ class CombinedHandlerTest {
 
     // Control: one object for each role.
     @Test
+    @DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
     void separateHandlers() throws Exception {
         assertTrue(
                 runChild("separate").contains("RESULT completed"), "The request did not complete");
@@ -62,6 +67,34 @@ class CombinedHandlerTest {
     }
 
     // The *_N classes have one role and don't name it.
+    // CEF and the application can set the references of two roles at the same time.
+    @Test
+    void rolesSetByTwoThreads() throws Exception {
+        CefNativeAdapter[] objects = new CefNativeAdapter[100000];
+        for (int i = 0; i < objects.length; i++) objects[i] = new CefNativeAdapter();
+        CyclicBarrier start = new CyclicBarrier(2);
+        Thread other = new Thread(() -> setAll(objects, start, "CefURLRequestClient", 2));
+        other.start();
+        setAll(objects, start, "CefMessageRouterHandler", 1);
+        other.join();
+        for (CefNativeAdapter object : objects) {
+            assertEquals(1, object.getNativeRef("CefMessageRouterHandler"));
+            assertEquals(2, object.getNativeRef("CefURLRequestClient"));
+        }
+    }
+
+    private static void setAll(
+            CefNativeAdapter[] objects, CyclicBarrier start, String identifier, long nativeRef) {
+        try {
+            for (int i = 0; i < objects.length; i++) {
+                if (i % 100 == 0) start.await(20, TimeUnit.SECONDS);
+                objects[i].setNativeRef(identifier, nativeRef);
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Test
     void singleRoleWithoutIdentifier() {
         CefNativeAdapter object = new CefNativeAdapter();
