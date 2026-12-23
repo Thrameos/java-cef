@@ -122,6 +122,21 @@ struct JNIObjectsForCreate {
         jbrowserSettings(env, _browserSettings) {}
 };
 
+// Runs a task when the request context is initialized.
+class ContextInitializedCallback : public CefCompletionCallback {
+ public:
+  explicit ContextInitializedCallback(base::OnceClosure task)
+      : task_(std::move(task)) {}
+
+  void OnComplete() override { std::move(task_).Run(); }
+
+ private:
+  base::OnceClosure task_;
+
+  // Include the default reference counting implementation.
+  IMPLEMENT_REFCOUNTING(ContextInitializedCallback);
+};
+
 void create(std::shared_ptr<JNIObjectsForCreate> objs,
             jlong windowHandle,
             jboolean osr,
@@ -168,6 +183,13 @@ void create(std::shared_ptr<JNIObjectsForCreate> objs,
     JNI_CALL_VOID_METHOD(env, objs->jbrowser, "notifyBrowserCreated", "()V");
     return;
   }
+
+  // Make the client keep its handlers until the browser is created.
+  jboolean can_create = JNI_FALSE;
+  JNI_CALL_BOOLEAN_METHOD(can_create, env, objs->jclientHandler,
+                          "onCreateStart", "()Z");
+  if (can_create == JNI_FALSE)
+    return;
 
   if (osr == JNI_FALSE) {
     CefRect rect;
@@ -225,7 +247,6 @@ void create(std::shared_ptr<JNIObjectsForCreate> objs,
                        &windowInfo.external_begin_frame_enabled);
   }
 
-  CefRefPtr<CefBrowser> browserObj;
   CefString strUrl = GetJNIString(env, static_cast<jstring>(objs->url.get()));
 
   CefRefPtr<CefRequestContext> context = GetCefFromJNIObject<CefRequestContext>(
@@ -247,14 +268,15 @@ void create(std::shared_ptr<JNIObjectsForCreate> objs,
   // to be integratable into Java UI.
   windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
 
-  bool result = CefBrowserHost::CreateBrowser(
-      windowInfo, clientHandler.get(), strUrl, settings, extra_info, context);
-  if (!result) {
+  // LifeSpanHandler::OnAfterCreated is called before CreateBrowserSync returns.
+  JNI_CALL_VOID_METHOD(env, objs->jbrowser, "notifyBrowserCreated", "()V");
+  if (!CefBrowserHost::CreateBrowserSync(windowInfo, clientHandler.get(),
+                                         strUrl, settings, extra_info,
+                                         context)) {
     lifeSpanHandler->unregisterJBrowser(globalRef);
     env->DeleteGlobalRef(globalRef);
-    return;
   }
-  JNI_CALL_VOID_METHOD(env, objs->jbrowser, "notifyBrowserCreated", "()V");
+  JNI_CALL_VOID_METHOD(env, objs->jclientHandler, "onCreateEnd", "()V");
 }
 
 void getZoomLevel(CefRefPtr<CefBrowserHost> host,
@@ -408,12 +430,16 @@ Java_org_cef_browser_CefBrowser_1N_N_1CreateBrowser(JNIEnv* env,
   std::shared_ptr<JNIObjectsForCreate> objs(
       new JNIObjectsForCreate(env, jbrowser, nullptr, jclientHandler, url,
                               canvas, jcontext, nullptr, browserSettings));
-  if (CefCurrentlyOn(TID_UI)) {
-    create(objs, windowHandle, osr, transparent);
-  } else {
-    CefPostTask(TID_UI,
-                base::BindOnce(&create, objs, windowHandle, osr, transparent));
-  }
+  CefRefPtr<CefRequestContext> context = GetCefFromJNIObject<CefRequestContext>(
+      env, jcontext, "CefRequestContext");
+  if (!context)
+    context = CefRequestContext::GetGlobalContext();
+  if (!context)
+    return JNI_FALSE;
+  // CreateBrowserSync requires an initialized context. The callback runs in a
+  // later task on the UI thread.
+  context->GetCookieManager(new ContextInitializedCallback(
+      base::BindOnce(&create, objs, windowHandle, osr, transparent)));
   return JNI_FALSE;  // set asynchronously
 }
 

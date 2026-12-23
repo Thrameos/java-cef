@@ -73,6 +73,7 @@ public class CefClient extends CefClientHandler
                    CefLifeSpanHandler, CefLoadHandler, CefPrintHandler, CefRenderHandler,
                    CefRequestHandler, CefWindowHandler {
     private HashMap<Integer, CefBrowser> browser_ = new HashMap<Integer, CefBrowser>();
+    private int creatingBrowsers_ = 0; // Guarded by |browser_|.
     private CefContextMenuHandler contextMenuHandler_ = null;
     private CefDialogHandler dialogHandler_ = null;
     private CefDisplayHandler displayHandler_ = null;
@@ -574,6 +575,29 @@ public class CefClient extends CefClientHandler
         return false;
     }
 
+    /**
+     * Called from the (native) main UI thread before a browser is created. Returns false
+     * if this client is disposed.
+     */
+    private boolean onCreateStart() {
+        synchronized (browser_) {
+            if (isDisposed_) return false;
+            creatingBrowsers_++;
+            return true;
+        }
+    }
+
+    /**
+     * Called from the (native) main UI thread after a browser was created or failed to be.
+     */
+    private void onCreateEnd() {
+        synchronized (browser_) {
+            creatingBrowsers_--;
+        }
+        // dispose() was called in the meantime.
+        if (isDisposed_) cleanupBrowser(-1);
+    }
+
     @Override
     public void onAfterCreated(CefBrowser browser) {
         if (browser == null) return;
@@ -623,7 +647,7 @@ public class CefClient extends CefClientHandler
                 return;
             }
 
-            if (browser_.isEmpty() && isDisposed_) {
+            if (browser_.isEmpty() && creatingBrowsers_ == 0 && isDisposed_) {
                 KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener(
                         propertyChangeListener);
                 removeContextMenuHandler(this);

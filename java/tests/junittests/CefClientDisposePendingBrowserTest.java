@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
-// CefClient.dispose() must also close a browser that is still being created.
+// CefClient.dispose() must not lose a browser that is still being created.
 class CefClientDisposePendingBrowserTest {
     @Test
     void pendingOffscreenBrowser() throws Exception {
@@ -108,6 +108,7 @@ class CefClientDisposePendingBrowserTest {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class)
                         + File.pathSeparator + location(GlueGenVersion.class) + File.pathSeparator
