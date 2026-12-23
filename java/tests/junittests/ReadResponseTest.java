@@ -60,8 +60,10 @@ class ReadResponseTest {
         }
     }
 
+    // Loads the page and checks that all of its data arrived.
     private void loadPage(int endValue) {
         int[] status = {0};
+        String[] text = {null};
         TestFrame frame = new TestFrame() {
             @Override
             protected void setupTest() {
@@ -78,11 +80,15 @@ class ReadResponseTest {
             @Override
             public void onLoadEnd(CefBrowser browser, CefFrame frame, int httpStatusCode) {
                 status[0] = httpStatusCode;
-                terminateTest();
+                browser.getText(string -> {
+                    text[0] = string.trim();
+                    terminateTest();
+                });
             }
         };
         frame.awaitCompletion();
         assertEquals(200, status[0]);
+        assertEquals("Read response", text[0]);
     }
 
     @Test
