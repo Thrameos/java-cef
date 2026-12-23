@@ -27,15 +27,17 @@ class ReadResponseTest {
     private static final String TEST_URL = "https://read-response.test/test.html";
     private static final String TEST_CONTENT = "<html><body>Read response</body></html>";
 
-    // Serves a stream of unknown length. At the end of the stream it stores
-    // |endValue| in bytesRead and returns false.
+    // Serves a stream of unknown length, at most |maxCount| bytes at a time. At the
+    // end of the stream it stores |endValue| in bytesRead and returns false.
     private static class StreamHandler extends TestResourceHandler {
         private final InputStream stream_ =
                 new ByteArrayInputStream(TEST_CONTENT.getBytes(StandardCharsets.UTF_8));
+        private final int maxCount_;
         private final int endValue_;
 
-        StreamHandler(int endValue) {
+        StreamHandler(int maxCount, int endValue) {
             super(TEST_CONTENT, "text/html", null);
+            maxCount_ = maxCount;
             endValue_ = endValue;
         }
 
@@ -51,7 +53,7 @@ class ReadResponseTest {
                 byte[] data_out, int bytes_to_read, IntRef bytes_read, CefCallback callback) {
             int count;
             try {
-                count = stream_.read(data_out, 0, bytes_to_read);
+                count = stream_.read(data_out, 0, Math.min(bytes_to_read, maxCount_));
             } catch (java.io.IOException e) {
                 throw new AssertionError(e);
             }
@@ -61,7 +63,7 @@ class ReadResponseTest {
     }
 
     // Loads the page and checks that all of its data arrived.
-    private void loadPage(int endValue) {
+    private void loadPage(int maxCount, int endValue) {
         int[] status = {0};
         String[] text = {null};
         TestFrame frame = new TestFrame() {
@@ -74,7 +76,8 @@ class ReadResponseTest {
             @Override
             public CefResourceHandler getResourceHandler(
                     CefBrowser browser, CefFrame frame, CefRequest request) {
-                return TEST_URL.equals(request.getURL()) ? new StreamHandler(endValue) : null;
+                return TEST_URL.equals(request.getURL()) ? new StreamHandler(maxCount, endValue)
+                                                         : null;
             }
 
             @Override
@@ -93,12 +96,17 @@ class ReadResponseTest {
 
     @Test
     void endOfDataWithZeroBytesRead() {
-        loadPage(0);
+        loadPage(Integer.MAX_VALUE, 0);
     }
 
     // InputStream.read() returns -1 at the end of the stream.
     @Test
     void endOfDataWithNegativeBytesRead() {
-        loadPage(-1);
+        loadPage(Integer.MAX_VALUE, -1);
+    }
+
+    @Test
+    void oneByteAtATime() {
+        loadPage(1, -1);
     }
 }
