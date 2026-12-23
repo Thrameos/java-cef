@@ -10,6 +10,8 @@ import org.cef.CefApp;
 import org.cef.CefSettings;
 import org.cef.browser.CefRequestContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.File;
 import java.io.OutputStream;
@@ -36,6 +38,7 @@ import javax.swing.SwingUtilities;
 
 // setPreference() must return when another thread changes the list or map that it
 // is converting. An error or an exception is acceptable.
+@DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class PreferenceConcurrentChangeTest {
     @Test
     void listChangesDuringCall() throws Exception {
@@ -107,6 +110,7 @@ class PreferenceConcurrentChangeTest {
     private static Process startChild(Path dir, String mode, File output) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class),
