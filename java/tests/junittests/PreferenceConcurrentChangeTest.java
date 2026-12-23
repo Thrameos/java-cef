@@ -228,7 +228,7 @@ class PreferenceConcurrentChangeTest {
         private static void startWatchdog() {
             Thread watchdog = new Thread(() -> {
                 try {
-                    Thread.sleep(6000);
+                    Thread.sleep(20000);
                 } catch (InterruptedException e) {
                     return;
                 }

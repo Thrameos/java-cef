@@ -18,6 +18,7 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.MonitorInfo;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,12 +41,14 @@ import javax.swing.SwingUtilities;
 class PreferenceMapKeyTest {
     @Test
     void longKey() throws Exception {
-        assertTrue(runChild("long").contains("key: rejected"), "The key was not rejected");
+        assertTrue(runChild("long").contains("map key is not a String: java.lang.Long"),
+                "The key was not rejected");
     }
 
     @Test
     void doubleKey() throws Exception {
-        assertTrue(runChild("double").contains("key: rejected"), "The key was not rejected");
+        assertTrue(runChild("double").contains("map key is not a String: java.lang.Double"),
+                "The key was not rejected");
     }
 
     // Control: the same call with a string key.
@@ -58,15 +61,38 @@ class PreferenceMapKeyTest {
     void otherContents() throws Exception {
         String output = runChild("contents");
         assertTrue(output.contains("RESULT survived"), "The JVM crashed");
-        assertTrue(output.contains("supported: stored {a=[true, 1, 2.5, text, {b=c}]}"));
-        assertTrue(output.contains("null values: stored {a=null, b=[1, null]}"));
-        assertTrue(output.contains("100 levels: stored {a=["));
-        for (String name : Arrays.asList("null key", "empty key", "Long in map", "Long in list",
-                     "101 levels", "map in itself", "list in itself", "entrySet() throws",
-                     "entrySet() returns null", "null entry", "getKey() throws",
-                     "getValue() throws", "toArray() throws", "toArray() returns null")) {
-            assertTrue(output.contains("\n" + name + ": rejected"), name + " was not rejected");
-        }
+        assertSet(output, "supported", "stored {a=[true, 1, 2.5, text, {b=c}]}\n");
+        assertSet(output, "null values", "stored {a=null, b=[1, null]}\n");
+        assertSet(output, "100 levels", "stored {a=[");
+        assertSet(output, "direct buffer", "stored {a=java.nio.HeapByteBuffer[pos=0 lim=1 cap=1]}");
+
+        assertSet(output, "Long", "error: unsupported type java.lang.Long\n");
+        assertSet(output, "Long in map", "error: unsupported type java.lang.Long at key \"a\"\n");
+        assertSet(output, "Long in list",
+                "error: unsupported type java.lang.Long at index 1 at key \"a\"\n");
+        assertSet(output, "wrapped buffer",
+                "error: ByteBuffer is not direct or is empty at key \"a\"\n");
+        assertSet(output, "empty buffer",
+                "error: ByteBuffer is not direct or is empty at key \"a\"\n");
+        assertSet(output, "NaN", "error: Double is NaN or infinite at key \"a\"\n");
+        assertSet(output, "Infinity", "error: Double is NaN or infinite at key \"a\"\n");
+        assertSet(output, "null key", "error: map key is null or empty\n");
+        assertSet(output, "empty key", "error: map key is null or empty\n");
+        for (String name : Arrays.asList("101 levels", "map in itself", "list in itself"))
+            assertSet(output, name, "error: nested more than 100 levels at ");
+        for (String name : Arrays.asList("entrySet() throws", "entrySet() returns null"))
+            assertSet(output, name, "error: cannot read tests.junittests.");
+        for (String name : Arrays.asList("null entry", "getKey() throws", "no getKey()"))
+            assertSet(output, name, "error: map key is null or empty\n");
+        for (String name : Arrays.asList("getValue() throws", "no getValue()"))
+            assertSet(output, name, "error: cannot read value at key \"a\"\n");
+        for (String name : Arrays.asList("toArray() throws", "toArray() returns null"))
+            assertSet(output, name, "error: cannot read tests.junittests.");
+    }
+
+    private static void assertSet(String output, String name, String expected) {
+        assertTrue(output.contains("\n" + name + ": " + expected),
+                name + " did not give \"" + expected.trim() + "\"");
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -176,10 +202,17 @@ class PreferenceMapKeyTest {
             set("100 levels", mapOf("a", nested));
             set("101 levels", mapOf("a", Collections.singletonList(nested)));
 
+            set("direct buffer", mapOf("a", ByteBuffer.allocateDirect(1)));
+
+            set("Long", 1L);
+            set("wrapped buffer", mapOf("a", ByteBuffer.wrap(new byte[1])));
+            set("empty buffer", mapOf("a", ByteBuffer.allocateDirect(0)));
+            set("NaN", mapOf("a", Double.NaN));
+            set("Infinity", mapOf("a", Double.NEGATIVE_INFINITY));
             set("null key", mapOf(null, "value"));
             set("empty key", mapOf("", "value"));
             set("Long in map", mapOf("a", 1L));
-            set("Long in list", mapOf("a", Arrays.asList(1L)));
+            set("Long in list", mapOf("a", Arrays.asList(1, 1L)));
             Map<Object, Object> map = new HashMap<>();
             map.put("a", map);
             set("map in itself", map);
@@ -192,6 +225,9 @@ class PreferenceMapKeyTest {
             set("null entry", mapWithEntries(() -> Collections.singleton(null)));
             set("getKey() throws", mapWithEntries(() -> Collections.singleton(new Entry(true))));
             set("getValue() throws", mapWithEntries(() -> Collections.singleton(new Entry(false))));
+            // Raw sets, as a careless application class can return them.
+            set("no getKey()", mapWithEntries(() -> rawSet("text")));
+            set("no getValue()", mapWithEntries(() -> rawSet(new KeyOnly())));
             set("toArray() throws", mapOf("a", new ArrayList<Object>() {
                 @Override
                 public Object[] toArray() {
@@ -222,6 +258,18 @@ class PreferenceMapKeyTest {
             };
         }
 
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private static Set<Map.Entry<Object, Object>> rawSet(Object element) {
+            return (Set) Collections.singleton(element);
+        }
+
+        private static class KeyOnly {
+            @SuppressWarnings("unused")
+            public Object getKey() {
+                return "a";
+            }
+        }
+
         private static class Entry extends AbstractMap.SimpleEntry<Object, Object> {
             private final boolean keyThrows_;
 
@@ -244,16 +292,13 @@ class PreferenceMapKeyTest {
         }
 
         // Sets a dictionary preference and prints what became of |value|.
-        private static void set(String name, Map<?, ?> value) {
+        private static void set(String name, Object value) {
             CefRequestContext context = CefRequestContext.getGlobalContext();
             // The specific preference doesn't matter.
             String preference = findDictionary(context, context.getAllPreferences(true), "");
             String error = context.setPreference(preference, value);
-            String result = "failed: " + error;
-            if (error == null)
-                result = "stored " + context.getPreference(preference);
-            else if (error.startsWith("value cannot be converted"))
-                result = "rejected";
+            String result = error != null ? "error: " + error
+                                          : "stored " + context.getPreference(preference);
             System.out.println("\n" + name + ": " + result);
         }
 
