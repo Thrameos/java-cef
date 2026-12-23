@@ -4,6 +4,7 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
@@ -21,7 +22,9 @@ import javax.swing.SwingUtilities;
 // Tests closing a browser whose asynchronous creation has not finished.
 @ExtendWith(TestSetupExtension.class)
 class CloseDuringCreationTest {
-    private void createAndClose(boolean closeBeforeCreated) throws Exception {
+    private enum CloseTime { BEFORE_CREATED, IN_ON_AFTER_CREATED, AFTER_CREATED }
+
+    private void createAndClose(CloseTime closeTime) throws Exception {
         CountDownLatch created = new CountDownLatch(1);
         CountDownLatch closed = new CountDownLatch(1);
         CefClient client = CefApp.getInstance().createClient();
@@ -29,6 +32,7 @@ class CloseDuringCreationTest {
         client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
             @Override
             public void onAfterCreated(CefBrowser browser) {
+                if (closeTime == CloseTime.IN_ON_AFTER_CREATED) browser.close(true);
                 created.countDown();
             }
 
@@ -39,7 +43,7 @@ class CloseDuringCreationTest {
         });
 
         CefBrowser browser = client.createBrowser("about:blank", true /* useOSR */, false);
-        if (closeBeforeCreated) {
+        if (closeTime == CloseTime.BEFORE_CREATED) {
             // Creation finishes on the event thread. Hold that thread so that the
             // close always comes first.
             CountDownLatch held = new CountDownLatch(1);
@@ -60,7 +64,10 @@ class CloseDuringCreationTest {
         }
         try {
             assertTrue(created.await(20, TimeUnit.SECONDS), "browser was not created");
-            if (!closeBeforeCreated) browser.close(true);
+            if (closeTime == CloseTime.AFTER_CREATED) {
+                assertFalse(closed.await(500, TimeUnit.MILLISECONDS), "browser closed by itself");
+                browser.close(true);
+            }
             assertTrue(closed.await(10, TimeUnit.SECONDS), "browser did not close");
         } finally {
             if (created.getCount() == 0 && closed.getCount() != 0) {
@@ -75,11 +82,17 @@ class CloseDuringCreationTest {
 
     @Test
     void closeAfterCreated() throws Exception {
-        createAndClose(false);
+        createAndClose(CloseTime.AFTER_CREATED);
     }
 
     @Test
     void closeBeforeCreated() throws Exception {
-        createAndClose(true);
+        createAndClose(CloseTime.BEFORE_CREATED);
+    }
+
+    // CEF still uses the browser during the callback, so it must be closed later.
+    @Test
+    void closeInOnAfterCreated() throws Exception {
+        createAndClose(CloseTime.IN_ON_AFTER_CREATED);
     }
 }
