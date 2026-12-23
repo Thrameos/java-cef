@@ -10,7 +10,11 @@ public class CefNativeAdapter implements CefNative {
     @Override
     public void setNativeRef(String identifer, long nativeRef) {
         synchronized (N_CefHandle) {
-            N_CefHandle.put(identifer, nativeRef);
+            // Native code releases a reference by setting it to 0.
+            if (nativeRef == 0)
+                N_CefHandle.remove(identifer);
+            else
+                N_CefHandle.put(identifer, nativeRef);
         }
     }
 

@@ -61,7 +61,9 @@ class CombinedHandlerTest {
         assertEquals(0, object.getNativeRef("CefPrintHandler"));
         // It is not clear which one is meant.
         assertThrows(IllegalArgumentException.class, () -> object.getNativeRef(null));
+        // 0 releases a reference. Only one is left then.
         object.setNativeRef("CefURLRequestClient", 0);
+        assertEquals(1, object.getNativeRef(null));
         assertEquals(1, object.getNativeRef("CefMessageRouterHandler"));
         assertEquals(0, object.getNativeRef("CefURLRequestClient"));
     }
