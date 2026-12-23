@@ -12,6 +12,8 @@ import org.cef.misc.CefPrintSettings;
 import org.cef.network.CefCookie;
 import org.cef.network.CefCookieManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.Dimension;
 import java.awt.Rectangle;
@@ -28,6 +30,7 @@ import java.util.Date;
 import java.util.concurrent.TimeUnit;
 
 // A null argument must throw an exception and not crash the JVM.
+@DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class NullArgumentTest {
     @Test
     void setCookieWithNullCookie() throws Exception {
