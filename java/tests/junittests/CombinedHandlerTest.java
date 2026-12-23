@@ -4,12 +4,15 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
 import org.cef.CefSettings;
 import org.cef.browser.CefMessageRouter;
 import org.cef.callback.CefAuthCallback;
+import org.cef.callback.CefNativeAdapter;
 import org.cef.callback.CefURLRequestClient;
 import org.cef.handler.CefMessageRouterHandlerAdapter;
 import org.cef.network.CefRequest;
@@ -41,6 +44,32 @@ class CombinedHandlerTest {
     void separateHandlers() throws Exception {
         assertTrue(
                 runChild("separate").contains("RESULT completed"), "The request did not complete");
+    }
+
+    @Test
+    void eachRoleHasItsOwnReference() {
+        CefNativeAdapter object = new CefNativeAdapter();
+        object.setNativeRef("CefMessageRouterHandler", 1);
+        object.setNativeRef("CefURLRequestClient", 2);
+        assertEquals(1, object.getNativeRef("CefMessageRouterHandler"));
+        assertEquals(2, object.getNativeRef("CefURLRequestClient"));
+        assertEquals(0, object.getNativeRef("CefPrintHandler"));
+        // It is not clear which one is meant.
+        assertThrows(IllegalArgumentException.class, () -> object.getNativeRef(null));
+        object.setNativeRef("CefURLRequestClient", 0);
+        assertEquals(1, object.getNativeRef("CefMessageRouterHandler"));
+        assertEquals(0, object.getNativeRef("CefURLRequestClient"));
+    }
+
+    // The *_N classes have one role and don't name it.
+    @Test
+    void singleRoleWithoutIdentifier() {
+        CefNativeAdapter object = new CefNativeAdapter();
+        assertEquals(0, object.getNativeRef(null));
+        object.setNativeRef("CefFrame", 1);
+        assertEquals(1, object.getNativeRef(null));
+        object.setNativeRef("CefFrame", 0);
+        assertEquals(0, object.getNativeRef(null));
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -89,6 +118,7 @@ class CombinedHandlerTest {
     private static Process startChild(Path dir, String mode, File output) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class),
