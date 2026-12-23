@@ -5,6 +5,7 @@
 package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import org.cef.browser.CefBrowser;
 import org.cef.handler.CefDisplayHandlerAdapter;
@@ -27,13 +28,13 @@ import javax.swing.SwingUtilities;
 class OsrResizeTest {
     private static final String TEST_URL = "https://osr-resize.test/test.html";
     // The page repaints all the time, so that the component is redrawn, and its new
-    // size reaches CEF, at any height.
+    // size reaches CEF, at any size. The title is the size that CEF uses.
     private static final String TEST_CONTENT = "<html><head><title>READY</title></head><body>"
-            + "<script>onresize=()=>document.title='HEIGHT:'+innerHeight;"
+            + "<script>onresize=()=>document.title=innerWidth+'x'+innerHeight;"
             + "let n=0;setInterval(()=>document.body.style.background=++n%2?'red':'blue',20);"
             + "</script></body></html>";
 
-    // An off-screen browser in the top half of a split pane.
+    // An off-screen browser in the top or left half of a split pane.
     private static class SplitFrame extends TestFrame {
         final BlockingQueue<String> titles_ = new LinkedBlockingQueue<>();
         JSplitPane split_;
@@ -60,46 +61,45 @@ class OsrResizeTest {
             super.setupTest();
         }
 
-        void awaitTitle(String expected) throws InterruptedException {
+        void awaitTitle(String regex) throws InterruptedException {
             String last = null;
             for (;;) {
                 String title = titles_.poll(20, TimeUnit.SECONDS);
                 if (title == null) break;
                 last = title;
-                if (title.equals(expected)) return;
+                if (title.matches(regex)) return;
             }
-            assertEquals(expected, last, "page title");
+            fail("page title is " + last + ", expected " + regex);
         }
 
-        void setBrowserHeight(int height) throws Exception {
+        // Sets the height (VERTICAL_SPLIT) or the width (HORIZONTAL_SPLIT) of the
+        // browser and waits until the page has the size |expected|.
+        void resizeBrowser(int orientation, int size, int expected) throws Exception {
+            int[] actual = {-1};
             SwingUtilities.invokeAndWait(() -> {
-                split_.setDividerLocation(height);
+                split_.setOrientation(orientation);
+                split_.setDividerLocation(size);
                 split_.validate();
+                Dimension dimension = browser_.getUIComponent().getSize();
+                actual[0] = orientation == JSplitPane.VERTICAL_SPLIT ? dimension.height
+                                                                     : dimension.width;
             });
+            assertEquals(size, actual[0], "component size");
+            awaitTitle(orientation == JSplitPane.VERTICAL_SPLIT ? "\\d+x" + expected
+                                                                : expected + "x\\d+");
         }
     }
 
-    // Shrinks the browser to |height|, then checks that it still follows a resize.
-    private void shrinkAndRestore(int height) throws Exception {
+    // Shrinks the browser to |size|, where the page must have the size |expected|, then
+    // checks that it still follows a resize.
+    private void shrinkAndRestore(int orientation, int size, int expected) throws Exception {
         AtomicReference<SplitFrame> frame = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> frame.set(new SplitFrame()));
         try {
             frame.get().awaitTitle("READY");
-            frame.get().setBrowserHeight(200);
-            frame.get().awaitTitle("HEIGHT:200");
-
-            frame.get().setBrowserHeight(height);
-            int[] actual = {-1};
-            SwingUtilities.invokeAndWait(
-                    () -> actual[0] = frame.get().browser_.getUIComponent().getHeight());
-            assertEquals(height, actual[0]);
-            // Stay at this height for some repaints.
-            frame.get().browser_.executeJavaScript(
-                    "setTimeout(()=>document.title='SHRUNK',1000)", "", 0);
-            frame.get().awaitTitle("SHRUNK");
-
-            frame.get().setBrowserHeight(250);
-            frame.get().awaitTitle("HEIGHT:250");
+            frame.get().resizeBrowser(orientation, 200, 200);
+            frame.get().resizeBrowser(orientation, size, expected);
+            frame.get().resizeBrowser(orientation, 250, 250);
         } finally {
             SwingUtilities.invokeLater(() -> frame.get().terminateTest());
             frame.get().awaitCompletion();
@@ -108,12 +108,18 @@ class OsrResizeTest {
 
     @Test
     void shrinkToSmallHeight() throws Exception {
-        shrinkAndRestore(10);
+        shrinkAndRestore(JSplitPane.VERTICAL_SPLIT, 10, 10);
     }
 
-    // A split pane can give the component no height at all.
+    // A split pane can give the component no height at all. CEF does not accept an
+    // empty view, so the page keeps one pixel.
     @Test
     void shrinkToZeroHeight() throws Exception {
-        shrinkAndRestore(0);
+        shrinkAndRestore(JSplitPane.VERTICAL_SPLIT, 0, 1);
+    }
+
+    @Test
+    void shrinkToZeroWidth() throws Exception {
+        shrinkAndRestore(JSplitPane.HORIZONTAL_SPLIT, 0, 1);
     }
 }
