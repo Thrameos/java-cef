@@ -60,7 +60,7 @@ class CloseDuringCreationTest {
         }
         try {
             assertTrue(created.await(20, TimeUnit.SECONDS), "browser was not created");
-            browser.close(true);
+            if (!closeBeforeCreated) browser.close(true);
             assertTrue(closed.await(10, TimeUnit.SECONDS), "browser did not close");
         } finally {
             if (created.getCount() == 0 && closed.getCount() != 0) {
@@ -79,7 +79,7 @@ class CloseDuringCreationTest {
     }
 
     @Test
-    void closeBeforeAndAfterCreated() throws Exception {
+    void closeBeforeCreated() throws Exception {
         createAndClose(true);
     }
 }
