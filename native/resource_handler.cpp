@@ -113,6 +113,7 @@ bool ResourceHandler::ReadResponse(void* data_out,
     jcallback.SetTemporary();
   }
 
+  // If nothing was read, |data_out| is left unchanged and CEF ignores it.
   if (bytes_read > 0) {
     jbyte* jbyte = env->GetByteArrayElements(jbytes, nullptr);
     if (jbyte) {
