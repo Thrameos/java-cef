@@ -27,6 +27,9 @@ class ForceCloseTest {
         final CountDownLatch closed_ = new CountDownLatch(1);
         final CefClient client_ = CefApp.getInstance().createClient();
         final CefBrowser browser_;
+        // If set, setCloseAllowed() is called once more during the next doClose().
+        volatile boolean allowInDoClose_ = false;
+        volatile boolean isClosingAfterAllow_ = false;
 
         TestBrowser() throws InterruptedException {
             client_.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
@@ -37,6 +40,11 @@ class ForceCloseTest {
 
                 @Override
                 public boolean doClose(CefBrowser browser) {
+                    if (allowInDoClose_) {
+                        browser.setCloseAllowed();
+                        // Returns null only while the browser is closing.
+                        isClosingAfterAllow_ = browser.getDevToolsClient() == null;
+                    }
                     boolean result = browser.doClose();
                     closeRequested_.countDown();
                     return result;
@@ -92,6 +100,36 @@ class ForceCloseTest {
             test.browser_.setCloseAllowed();
             test.browser_.close(true);
             assertTrue(test.awaitClosed(), "second close(true) did not close the browser");
+        } finally {
+            test.cleanup();
+        }
+    }
+
+    // Allowing the close again while an allowed close is running must not make the
+    // browser look open.
+    @Test
+    void allowAgainDuringForcedClose() throws Exception {
+        allowDuringForcedClose(true);
+    }
+
+    // Only a refused close(true) may be forgotten, not a refused close(false).
+    @Test
+    void allowDuringForcedCloseAfterRefusedClose() throws Exception {
+        allowDuringForcedClose(false);
+    }
+
+    // Lets a close(|force|) be refused, then allows closing during a close(true).
+    private void allowDuringForcedClose(boolean force) throws Exception {
+        TestBrowser test = new TestBrowser();
+        try {
+            test.browser_.close(force);
+            assertTrue(test.closeRequested_.await(10, TimeUnit.SECONDS), "doClose was not called");
+
+            if (force) test.browser_.setCloseAllowed();
+            test.allowInDoClose_ = true;
+            test.browser_.close(true);
+            assertTrue(test.awaitClosed(), "browser did not close");
+            assertTrue(test.isClosingAfterAllow_, "browser looked open while it was closing");
         } finally {
             test.cleanup();
         }
