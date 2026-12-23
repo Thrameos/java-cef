@@ -18,6 +18,8 @@ import org.cef.browser.CefRequestContext;
 import org.cef.handler.CefAppHandlerAdapter;
 import org.cef.handler.CefLifeSpanHandlerAdapter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
@@ -39,6 +41,7 @@ import javax.swing.SwingUtilities;
 
 // CefApp.dispose() on one thread must not deadlock with the close of a client's
 // last browser on the CEF UI thread, and must finish each client exactly once.
+@DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class CefAppDisposeWhileClosingTest {
     @Test
     void disposeWhileLastBrowserCloses() throws Exception {
@@ -60,6 +63,14 @@ class CefAppDisposeWhileClosingTest {
     @Test
     void disposeAfterLastBrowserClosed() throws Exception {
         assertFinishedOnce(runChild("after"));
+    }
+
+    // Clients without a browser finish inside the loop of CefApp.dispose().
+    @Test
+    void disposeSeveralClients() throws Exception {
+        String output = runChild("several");
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+        assertTrue(output.contains("finished=3 "), "clients were not finished exactly once");
     }
 
     private static void assertFinishedOnce(String output) {
@@ -161,10 +172,14 @@ class CefAppDisposeWhileClosingTest {
             client.createBrowser("about:blank", true, false).createImmediately();
             created.await();
 
+            if (mode.equals("several")) {
+                app.createClient();
+                app.createClient();
+            }
             focusManager.armed_ = during;
             if (mode.equals("nested"))
                 SwingUtilities.invokeLater(client::dispose);
-            else if (!mode.equals("open"))
+            else if (!mode.equals("open") && !mode.equals("several"))
                 client.dispose();
             if (during) focusManager.paused_.await();
             if (mode.equals("after")) {
