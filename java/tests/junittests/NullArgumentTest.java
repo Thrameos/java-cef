@@ -7,9 +7,7 @@ package tests.junittests;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
-import org.cef.CefApp.CefAppState;
 import org.cef.CefSettings;
-import org.cef.handler.CefAppHandlerAdapter;
 import org.cef.misc.CefPrintSettings;
 import org.cef.network.CefCookie;
 import org.cef.network.CefCookieManager;
@@ -27,33 +25,35 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-// A null argument must not crash the JVM. An exception is acceptable.
+// A null argument must throw an exception and not crash the JVM.
 class NullArgumentTest {
     @Test
     void setCookieWithNullCookie() throws Exception {
-        assertSurvives("cookie");
+        // The second call has a valid cookie.
+        assertResult("cookie", "threw IllegalArgumentException true");
     }
 
     @Test
     void setPrinterPrintableAreaWithNullSize() throws Exception {
-        assertSurvives("size");
+        assertResult("size", "threw IllegalArgumentException");
     }
 
     @Test
     void setPrinterPrintableAreaWithNullArea() throws Exception {
-        assertSurvives("area");
+        assertResult("area", "threw IllegalArgumentException");
     }
 
     @Test
     void validArguments() throws Exception {
-        assertSurvives("valid");
+        assertResult("valid", "true");
     }
 
-    private static void assertSurvives(String mode) throws Exception {
-        assertTrue(runChild(mode).contains("RESULT survived"), "The JVM crashed");
+    private static void assertResult(String mode, String result) throws Exception {
+        String output = runChild(mode);
+        assertTrue(output.contains("RESULT "), "The JVM crashed");
+        assertTrue(output.contains("RESULT " + result + System.lineSeparator()), output);
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -102,6 +102,7 @@ class NullArgumentTest {
     private static Process startChild(Path dir, String mode, File output) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class),
@@ -123,39 +124,47 @@ class NullArgumentTest {
     // Child process entry point. CefApp is a per-process singleton, so each
     // scenario needs its own JVM.
     public static class Child {
-        private static final CountDownLatch terminated_ = new CountDownLatch(1);
-
         public static void main(String[] args) throws Exception {
             String mode = args[0];
             startWatchdog();
             if (!CefApp.startup(new String[0])) throw new IllegalStateException("startup failed");
-            CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
-                @Override
-                public void stateHasChanged(CefAppState state) {
-                    if (state == CefAppState.TERMINATED) terminated_.countDown();
-                }
-            });
             CefSettings settings = new CefSettings();
             settings.windowless_rendering_enabled = true;
             settings.root_cache_path = args[1];
             CefApp.getInstance(settings).createClient();
-            Dimension size = mode.equals("size") ? null : new Dimension(600, 800);
-            Rectangle area = mode.equals("area") ? null : new Rectangle(10, 10, 580, 780);
+            finish(run(mode));
+        }
+
+        private static String run(String mode) {
             Date now = new Date();
-            CefCookie cookie = mode.equals("cookie")
-                    ? null
-                    : new CefCookie("name", "value", "", "/", false, false, now, now, false, now);
+            CefCookie cookie =
+                    new CefCookie("name", "value", "", "/", false, false, now, now, false, now);
+            Dimension size = new Dimension(600, 800);
+            Rectangle area = new Rectangle(10, 10, 580, 780);
+            CefCookieManager cookies = CefCookieManager.getGlobalManager();
             CefPrintSettings printSettings = CefPrintSettings.create();
             printSettings.setDPI(300);
-            try {
-                if (mode.equals("cookie") || mode.equals("valid"))
-                    CefCookieManager.getGlobalManager().setCookie("https://jcef.test/", cookie);
-                if (!mode.equals("cookie"))
+            switch (mode) {
+                case "cookie":
+                    return call(() -> cookies.setCookie("https://jcef.test/", null)) + " "
+                            + cookies.setCookie("https://jcef.test/", cookie);
+                case "size":
+                    return call(() -> printSettings.setPrinterPrintableArea(null, area, false));
+                case "area":
+                    return call(() -> printSettings.setPrinterPrintableArea(size, null, false));
+                default:
                     printSettings.setPrinterPrintableArea(size, area, false);
-            } catch (RuntimeException e) {
-                System.out.println("threw " + e);
+                    return "" + cookies.setCookie("https://jcef.test/", cookie);
             }
-            finish("survived");
+        }
+
+        private static String call(Runnable method) {
+            try {
+                method.run();
+                return "returned";
+            } catch (RuntimeException e) {
+                return "threw " + e.getClass().getSimpleName();
+            }
         }
 
         private static void finish(String result) {
