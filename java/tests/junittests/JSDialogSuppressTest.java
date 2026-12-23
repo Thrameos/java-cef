@@ -15,6 +15,8 @@ import org.cef.handler.CefDisplayHandlerAdapter;
 import org.cef.handler.CefJSDialogHandlerAdapter;
 import org.cef.misc.BoolRef;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.io.File;
@@ -79,8 +81,10 @@ class JSDialogSuppressTest {
     }
 
     // The return value counts and suppress_message is ignored, with an error in the
-    // log. Runs in a child JVM to have a log file of its own.
+    // log. Runs in a child JVM to have a log file of its own, and because
+    // the process ends if CEF gets both values.
     @Test
+    @DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
     void handledDialogWithSuppressMessage() throws Exception {
         Path dir = Files.createTempDirectory("jcef");
         File output = dir.resolve("output.txt").toFile();
@@ -102,18 +106,14 @@ class JSDialogSuppressTest {
             String text = read(output);
             System.out.println(text);
             assertTrue(text.contains("RESULT passed"), "The child did not finish");
-            assertTrue(read(log).contains("CefJSDialogHandler.onJSDialog"), "Nothing in the log");
+            // One error for each of the two dialogs with both values set.
+            assertEquals(2, read(log).split("CefJSDialogHandler.onJSDialog", -1).length - 1);
         } finally {
             child.destroyForcibly();
             // CEF helper processes can still write to |dir| for a moment.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (!deleteTree(dir.toFile()) && System.nanoTime() < deadline) Thread.sleep(50);
         }
-    }
-
-    @Test
-    void dialogHandledLaterWithSuppressMessage() {
-        runPrompt(Answer.LATER, true, "answer");
     }
 
     @Test
@@ -144,7 +144,9 @@ class JSDialogSuppressTest {
             settings.root_cache_path = args[0];
             settings.log_file = args[1];
             CefApp.getInstance(settings);
+            runPrompt(Answer.AT_ONCE, false, "answer");
             runPrompt(Answer.AT_ONCE, true, "answer");
+            runPrompt(Answer.LATER, true, "answer");
             System.out.println("RESULT passed");
             System.out.flush();
             Runtime.getRuntime().halt(0);
