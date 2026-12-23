@@ -10,8 +10,13 @@ import org.cef.CefApp;
 import org.cef.CefApp.CefAppState;
 import org.cef.CefSettings;
 import org.cef.handler.CefAppHandlerAdapter;
+import org.cef.network.CefCookieManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
+import java.awt.SecondaryLoop;
+import java.awt.Toolkit;
 import java.io.File;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MonitorInfo;
@@ -25,6 +30,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 // CefApp.dispose() must reach TERMINATED also when CEF failed to initialize.
+@DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class CefAppDisposeAfterFailedStartTest {
     @Test
     void disposeAfterFailedStart() throws Exception {
@@ -41,6 +47,8 @@ class CefAppDisposeAfterFailedStartTest {
             assertTrue(output.contains("state=INITIALIZATION_FAILED"),
                     "CEF did not report a failed start");
             assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+            assertTrue(output.contains("second createClient threw java.lang.IllegalState"),
+                    "a client was created after dispose()");
         } finally {
             holder.destroyForcibly();
             read(holderOutput);
@@ -52,6 +60,16 @@ class CefAppDisposeAfterFailedStartTest {
     void disposeAfterStart() throws Exception {
         String output = runChild("dispose");
         assertTrue(output.contains("state=INITIALIZED"), "CEF did not initialize");
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+    }
+
+    // An application handler can run a nested event loop, for example for a dialog, while
+    // CEF initializes. CEF has to work in the meantime.
+    @Test
+    void nestedEventLoopDuringStart() throws Exception {
+        String output = runChild("nested");
+        assertTrue(output.contains("flushed, state=INITIALIZING"),
+                "CEF did not work during initialization");
         assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
     }
 
@@ -95,6 +113,7 @@ class CefAppDisposeAfterFailedStartTest {
     private static Process startChild(Path dir, String mode, File output) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class),
@@ -127,6 +146,18 @@ class CefAppDisposeAfterFailedStartTest {
                 public void stateHasChanged(CefAppState state) {
                     if (state == CefAppState.TERMINATED) terminated_.countDown();
                 }
+
+                @Override
+                public void onContextInitialized() {
+                    if (!mode.equals("nested")) return;
+                    SecondaryLoop loop =
+                            Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+                    CefCookieManager.getGlobalManager().flushStore(() -> {
+                        System.out.println("flushed, state=" + CefApp.getState());
+                        loop.exit();
+                    });
+                    loop.enter();
+                }
             });
             CefSettings settings = new CefSettings();
             settings.windowless_rendering_enabled = true;
@@ -146,6 +177,11 @@ class CefAppDisposeAfterFailedStartTest {
             }
             app.dispose();
             boolean terminated = terminated_.await(10, TimeUnit.SECONDS);
+            try {
+                app.createClient();
+            } catch (IllegalStateException e) {
+                System.out.println("second createClient threw " + e);
+            }
             finish((terminated ? "terminated" : "not terminated") + " state=" + CefApp.getState());
         }
 
