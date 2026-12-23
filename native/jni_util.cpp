@@ -456,13 +456,13 @@ CefRefPtr<CefValue> GetCefValueFromJNIMap(JNIEnv* env,
     ScopedJNIObjectResult entryKey(env);
     JNI_CALL_METHOD(env, entry, "getKey", "()Ljava/lang/Object;", Object,
                     entryKey);
-    // This lets null pass. GetJNIString() then returns an empty key.
+    // This lets null pass, also if getKey() failed. The key is then empty.
     if (!env->IsInstanceOf(entryKey, ScopedJNIClass(env, "java/lang/String")))
       return Fail(error,
                   "map key is not a String: " + GetJNITypeName(env, entryKey));
     CefString key = GetJNIString(env, static_cast<jstring>(entryKey.get()));
     if (key.empty())
-      return Fail(error, "map key is null or empty");
+      return Fail(error, "map key is null, empty or unreadable");
 
     ScopedJNIObjectResult entryValue(env);
     CefRefPtr<CefValue> cef_value;

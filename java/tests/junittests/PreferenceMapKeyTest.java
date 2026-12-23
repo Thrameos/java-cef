@@ -76,14 +76,14 @@ class PreferenceMapKeyTest {
                 "error: ByteBuffer is not direct or is empty at key \"a\"\n");
         assertSet(output, "NaN", "error: Double is NaN or infinite at key \"a\"\n");
         assertSet(output, "Infinity", "error: Double is NaN or infinite at key \"a\"\n");
-        assertSet(output, "null key", "error: map key is null or empty\n");
-        assertSet(output, "empty key", "error: map key is null or empty\n");
+        assertSet(output, "null key", "error: map key is null, empty or unreadable\n");
+        assertSet(output, "empty key", "error: map key is null, empty or unreadable\n");
         for (String name : Arrays.asList("101 levels", "map in itself", "list in itself"))
             assertSet(output, name, "error: nested more than 100 levels at ");
         for (String name : Arrays.asList("entrySet() throws", "entrySet() returns null"))
             assertSet(output, name, "error: cannot read tests.junittests.");
         for (String name : Arrays.asList("null entry", "getKey() throws", "no getKey()"))
-            assertSet(output, name, "error: map key is null or empty\n");
+            assertSet(output, name, "error: map key is null, empty or unreadable\n");
         for (String name : Arrays.asList("getValue() throws", "no getValue()"))
             assertSet(output, name, "error: cannot read value at key \"a\"\n");
         for (String name : Arrays.asList("toArray() throws", "toArray() returns null"))
