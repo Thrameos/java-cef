@@ -97,9 +97,10 @@ struct JNIObjectsForCreate {
   ScopedJNIObjectGlobal jclientHandler;
   ScopedJNIObjectGlobal url;
   ScopedJNIObjectGlobal canvas;
-  ScopedJNIObjectGlobal jcontext;
   ScopedJNIObjectGlobal jinspectAt;
   ScopedJNIObjectGlobal jbrowserSettings;
+  // The Java object may be disposed before the browser is created.
+  CefRefPtr<CefRequestContext> context;
 
   JNIObjectsForCreate(JNIEnv* env,
                       jobject _jbrowser,
@@ -117,9 +118,11 @@ struct JNIObjectsForCreate {
         jclientHandler(env, _jclientHandler),
         url(env, _url),
         canvas(env, _canvas),
-        jcontext(env, _jcontext),
         jinspectAt(env, _jinspectAt),
-        jbrowserSettings(env, _browserSettings) {}
+        jbrowserSettings(env, _browserSettings),
+        context(GetCefFromJNIObject<CefRequestContext>(env,
+                                                       _jcontext,
+                                                       "CefRequestContext")) {}
 };
 
 // Runs a task when the request context is initialized.
@@ -184,13 +187,6 @@ void create(std::shared_ptr<JNIObjectsForCreate> objs,
     return;
   }
 
-  // Make the client keep its handlers until the browser is created.
-  jboolean can_create = JNI_FALSE;
-  JNI_CALL_BOOLEAN_METHOD(can_create, env, objs->jclientHandler,
-                          "onCreateStart", "()Z");
-  if (can_create == JNI_FALSE)
-    return;
-
   if (osr == JNI_FALSE) {
     CefRect rect;
     CefRefPtr<WindowHandler> windowHandler =
@@ -247,10 +243,8 @@ void create(std::shared_ptr<JNIObjectsForCreate> objs,
                        &windowInfo.external_begin_frame_enabled);
   }
 
+  CefRefPtr<CefBrowser> browserObj;
   CefString strUrl = GetJNIString(env, static_cast<jstring>(objs->url.get()));
-
-  CefRefPtr<CefRequestContext> context = GetCefFromJNIObject<CefRequestContext>(
-      env, objs->jcontext, "CefRequestContext");
 
   // Add a global ref that will be released in LifeSpanHandler::OnAfterCreated.
   jobject globalRef = env->NewGlobalRef(objs->jbrowser);
@@ -272,10 +266,25 @@ void create(std::shared_ptr<JNIObjectsForCreate> objs,
   JNI_CALL_VOID_METHOD(env, objs->jbrowser, "notifyBrowserCreated", "()V");
   if (!CefBrowserHost::CreateBrowserSync(windowInfo, clientHandler.get(),
                                          strUrl, settings, extra_info,
-                                         context)) {
+                                         objs->context)) {
     lifeSpanHandler->unregisterJBrowser(globalRef);
     env->DeleteGlobalRef(globalRef);
   }
+}
+
+// Calls create() while the client is kept from releasing its handlers.
+void createForClient(std::shared_ptr<JNIObjectsForCreate> objs,
+                     jlong windowHandle,
+                     jboolean osr,
+                     jboolean transparent) {
+  ScopedJNIEnv env;
+  jboolean can_create = JNI_FALSE;
+  JNI_CALL_BOOLEAN_METHOD(can_create, env, objs->jclientHandler,
+                          "onCreateStart", "(Lorg/cef/browser/CefBrowser;)Z",
+                          objs->jbrowser.get());
+  if (can_create == JNI_FALSE)
+    return;  // The client is disposed, see CefClient.onCreateStart().
+  create(objs, windowHandle, osr, transparent);
   JNI_CALL_VOID_METHOD(env, objs->jclientHandler, "onCreateEnd", "()V");
 }
 
@@ -430,16 +439,14 @@ Java_org_cef_browser_CefBrowser_1N_N_1CreateBrowser(JNIEnv* env,
   std::shared_ptr<JNIObjectsForCreate> objs(
       new JNIObjectsForCreate(env, jbrowser, nullptr, jclientHandler, url,
                               canvas, jcontext, nullptr, browserSettings));
-  CefRefPtr<CefRequestContext> context = GetCefFromJNIObject<CefRequestContext>(
-      env, jcontext, "CefRequestContext");
-  if (!context)
-    context = CefRequestContext::GetGlobalContext();
-  if (!context)
-    return JNI_FALSE;
+  if (!objs->context)
+    objs->context = CefRequestContext::GetGlobalContext();
+  if (!objs->context)
+    return JNI_FALSE;  // CEF is not initialized, so nothing can be created.
   // CreateBrowserSync requires an initialized context. The callback runs in a
   // later task on the UI thread.
-  context->GetCookieManager(new ContextInitializedCallback(
-      base::BindOnce(&create, objs, windowHandle, osr, transparent)));
+  objs->context->GetCookieManager(new ContextInitializedCallback(
+      base::BindOnce(&createForClient, objs, windowHandle, osr, transparent)));
   return JNI_FALSE;  // set asynchronously
 }
 

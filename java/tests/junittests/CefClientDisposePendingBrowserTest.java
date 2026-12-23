@@ -4,6 +4,7 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jogamp.common.GlueGenVersion;
@@ -12,18 +13,30 @@ import com.jogamp.opengl.GLProfile;
 import org.cef.CefApp;
 import org.cef.CefApp.CefAppState;
 import org.cef.CefClient;
+import org.cef.CefRequestContextSettings;
 import org.cef.CefSettings;
 import org.cef.browser.CefBrowser;
+import org.cef.browser.CefFrame;
 import org.cef.browser.CefRequestContext;
+import org.cef.callback.CefNative;
 import org.cef.handler.CefAppHandlerAdapter;
+import org.cef.handler.CefClientHandler;
 import org.cef.handler.CefLifeSpanHandlerAdapter;
+import org.cef.handler.CefLoadHandlerAdapter;
+import org.cef.handler.CefRequestContextHandlerAdapter;
+import org.cef.handler.CefResourceRequestHandler;
+import org.cef.misc.BoolRef;
+import org.cef.network.CefRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.File;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MonitorInfo;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,30 +48,57 @@ import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
 // CefClient.dispose() must not lose a browser that is still being created.
+@DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class CefClientDisposePendingBrowserTest {
     @Test
     void pendingOffscreenBrowser() throws Exception {
-        assertTerminates("alone-pending");
+        assertTerminates("alone-pending", 0);
     }
 
     @Test
     void pendingBrowserNextToOpenBrowser() throws Exception {
-        assertTerminates("second-pending");
+        assertTerminates("second-pending", 1);
+    }
+
+    // The browser is not created, but its request context is still released.
+    @Test
+    void pendingBrowserWithOwnContext() throws Exception {
+        assertTerminates("context-pending", 0);
+    }
+
+    // Another thread disposes the client after creation has started.
+    @Test
+    void disposeDuringCreation() throws Exception {
+        assertTerminates("during-creation", 1);
+    }
+
+    // A browser uses its own new context, even if the application disposes the Java
+    // object at once. Also requests the creation twice.
+    @Test
+    void contextDisposedWhilePending() throws Exception {
+        String output = assertTerminates("context-disposed", 1);
+        assertTrue(output.contains("own context used: true"), "Wrong request context");
+        assertTrue(output.contains("DevTools client: true"), "No DevTools client");
     }
 
     // Controls: the client is disposed after the browser was created.
     @Test
     void createdOffscreenBrowser() throws Exception {
-        assertTerminates("alone-created");
+        assertTerminates("alone-created", 1);
     }
 
     @Test
     void createdBrowserNextToOpenBrowser() throws Exception {
-        assertTerminates("second-created");
+        assertTerminates("second-created", 2);
     }
 
-    private static void assertTerminates(String mode) throws Exception {
-        assertTrue(runChild(mode).contains("RESULT terminated"), "CefApp did not terminate");
+    // Returns the output of the child.
+    private static String assertTerminates(String mode, int browsers) throws Exception {
+        String output = runChild(mode);
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+        assertEquals(browsers, output.split("onAfterCreated ", -1).length - 1, "created");
+        assertEquals(browsers, output.split("onBeforeClose ", -1).length - 1, "closed");
+        return output;
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -146,16 +186,16 @@ class CefClientDisposePendingBrowserTest {
             CefSettings settings = new CefSettings();
             settings.windowless_rendering_enabled = true;
             settings.root_cache_path = args[1];
-            boolean second = mode.startsWith("second");
-            boolean pending = mode.endsWith("pending");
             CefApp app = CefApp.getInstance(settings);
             CefClient client = app.createClient();
             CountDownLatch firstCreated = new CountDownLatch(1);
             CountDownLatch bothCreated = new CountDownLatch(2);
+            CountDownLatch closed = new CountDownLatch(1);
             client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
                 @Override
                 public void onAfterCreated(CefBrowser browser) {
                     System.out.println("onAfterCreated " + browser.getIdentifier());
+                    System.out.println("DevTools client: " + (browser.getDevToolsClient() != null));
                     firstCreated.countDown();
                     bothCreated.countDown();
                 }
@@ -163,9 +203,10 @@ class CefClientDisposePendingBrowserTest {
                 @Override
                 public void onBeforeClose(CefBrowser browser) {
                     System.out.println("onBeforeClose " + browser.getIdentifier());
+                    closed.countDown();
                 }
             });
-            if (second) {
+            if (mode.startsWith("second")) {
                 // The first browser is open in a window.
                 SwingUtilities.invokeAndWait(() -> {
                     JFrame window = new JFrame();
@@ -175,20 +216,110 @@ class CefClientDisposePendingBrowserTest {
                 });
                 firstCreated.await();
             }
-            SwingUtilities.invokeAndWait(() -> {
-                client.createBrowser("about:blank", true, false).createImmediately();
-                // CEF reports the new browser in a later EDT task.
-                if (pending) client.dispose();
-            });
-            if (!pending) {
-                (second ? bothCreated : firstCreated).await();
-                client.dispose();
+            switch (mode) {
+                case "during-creation":
+                    disposeDuringCreation(client);
+                    // Disposing |client| or |app| before this could hide a lost browser.
+                    closed.await();
+                    break;
+                case "context-pending":
+                    disposeWithOwnContext(client, args[1]);
+                    break;
+                case "context-disposed":
+                    loadWithDisposedContext(client, args[1]);
+                    client.dispose();
+                    break;
+                case "alone-pending":
+                case "second-pending":
+                    SwingUtilities.invokeAndWait(() -> {
+                        // CEF creates the browser in a later EDT task.
+                        client.createBrowser("about:blank", true, false).createImmediately();
+                        client.dispose();
+                    });
+                    break;
+                default:
+                    client.createBrowser("about:blank", true, false).createImmediately();
+                    (mode.startsWith("second") ? bothCreated : firstCreated).await();
+                    client.dispose();
             }
             // Browser creation caches the global context.
             CefRequestContext.getGlobalContext().dispose();
-            app.dispose();
+            // On the EDT, so that it cannot overlap with the end of a browser close.
+            SwingUtilities.invokeAndWait(app::dispose);
             terminated_.await();
             finish("terminated");
+        }
+
+        // Creating a browser reads the native handlers of |client| from a map. Holding its lock
+        // stops the creation there until |client| is disposed.
+        private static void disposeDuringCreation(CefClient client) throws Exception {
+            Field handlers = CefClientHandler.class.getDeclaredField("N_CefHandle");
+            handlers.setAccessible(true);
+            CefBrowser browser = client.createBrowser("about:blank", true, false);
+            synchronized (handlers.get(client)) {
+                browser.createImmediately();
+                while (!isBlockingAnotherThread()) Thread.sleep(1);
+                client.dispose();
+            }
+        }
+
+        private static boolean isBlockingAnotherThread() {
+            for (ThreadInfo info : ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
+                if (info.getLockOwnerId() == Thread.currentThread().getId()) return true;
+            return false;
+        }
+
+        private static void disposeWithOwnContext(CefClient client, String root) throws Exception {
+            CefRequestContext[] context = new CefRequestContext[1];
+            SwingUtilities.invokeAndWait(() -> {
+                context[0] = createContext(root, new CefRequestContextHandlerAdapter() {});
+                client.createBrowser("about:blank", true, false, context[0]).createImmediately();
+                client.dispose();
+            });
+            // Wait until the context is released.
+            CefNative nativeContext = (CefNative) context[0];
+            while (nativeContext.getNativeRef("CefRequestContext") != 0) Thread.sleep(1);
+        }
+
+        private static void loadWithDisposedContext(CefClient client, String root)
+                throws Exception {
+            CountDownLatch contextUsed = new CountDownLatch(1);
+            CountDownLatch loaded = new CountDownLatch(1);
+            client.addLoadHandler(new CefLoadHandlerAdapter() {
+                @Override
+                public void onLoadingStateChange(CefBrowser browser, boolean isLoading,
+                        boolean canGoBack, boolean canGoForward) {
+                    if (!isLoading) loaded.countDown();
+                }
+            });
+            SwingUtilities.invokeAndWait(() -> {
+                CefRequestContext context =
+                        createContext(root, new CefRequestContextHandlerAdapter() {
+                            @Override
+                            public CefResourceRequestHandler getResourceRequestHandler(
+                                    CefBrowser browser, CefFrame frame, CefRequest request,
+                                    boolean isNavigation, boolean isDownload,
+                                    String requestInitiator, BoolRef disableDefaultHandling) {
+                                contextUsed.countDown();
+                                return null;
+                            }
+                        });
+                CefBrowser browser =
+                        client.createBrowser("http://context.test/", true, false, context);
+                browser.createImmediately();
+                browser.createImmediately();
+                context.dispose();
+            });
+            // The load fails, but only after the context's handler was asked.
+            loaded.await();
+            System.out.println("own context used: " + (contextUsed.getCount() == 0));
+        }
+
+        private static CefRequestContext createContext(
+                String root, CefRequestContextHandlerAdapter handler) {
+            CefRequestContextSettings settings = new CefRequestContextSettings();
+            settings.cache_path = root + File.separator + "own";
+            return CefRequestContext.createContext(settings, handler);
         }
 
         private static void finish(String result) {

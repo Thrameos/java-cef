@@ -577,14 +577,20 @@ public class CefClient extends CefClientHandler
 
     /**
      * Called from the (native) main UI thread before a browser is created. Returns false
-     * if this client is disposed.
+     * if this client is disposed. Otherwise the handlers are kept until onCreateEnd().
      */
-    private boolean onCreateStart() {
+    private boolean onCreateStart(CefBrowser browser) {
         synchronized (browser_) {
-            if (isDisposed_) return false;
-            creatingBrowsers_++;
-            return true;
+            if (!isDisposed_) {
+                creatingBrowsers_++;
+                return true;
+            }
+            // A second request for a browser that is open and will be closed as usual.
+            if (browser_.containsValue(browser)) return false;
         }
+        // The browser will never exist. Let it release its request context.
+        browser.onBeforeClose();
+        return false;
     }
 
     /**
@@ -593,9 +599,9 @@ public class CefClient extends CefClientHandler
     private void onCreateEnd() {
         synchronized (browser_) {
             creatingBrowsers_--;
+            // dispose() was called in the meantime.
+            if (isDisposed_) cleanupBrowser(-1);
         }
-        // dispose() was called in the meantime.
-        if (isDisposed_) cleanupBrowser(-1);
     }
 
     @Override
