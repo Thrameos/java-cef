@@ -16,10 +16,13 @@ import org.cef.CefSettings;
 import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
 import org.cef.browser.CefRequestContext;
+import org.cef.callback.CefNative;
 import org.cef.handler.CefAppHandlerAdapter;
 import org.cef.handler.CefLifeSpanHandlerAdapter;
 import org.cef.handler.CefLoadHandlerAdapter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.File;
 import java.lang.management.ManagementFactory;
@@ -37,17 +40,27 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
-// CefApp must still shut down after an application's onBeforeClose() has thrown.
+// JCEF must still clean up a browser, and CefApp shut down, after an application's
+// onBeforeClose() has thrown.
+@DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class BeforeCloseExceptionTest {
     @Test
     void shutdownAfterException() throws Exception {
-        assertTrue(runChild("throw").contains("RESULT terminated"), "CefApp did not terminate");
+        String output = runChild("throw");
+        assertCleanedUp(output);
+        assertTrue(output.contains("IllegalStateException: test exception"),
+                "the exception was not reported");
     }
 
     // Control: the same handler without the exception.
     @Test
     void shutdownWithoutException() throws Exception {
-        assertTrue(runChild("control").contains("RESULT terminated"), "CefApp did not terminate");
+        assertCleanedUp(runChild("control"));
+    }
+
+    private static void assertCleanedUp(String output) {
+        assertTrue(output.contains("context disposed=true"), "request context was not disposed");
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -96,6 +109,7 @@ class BeforeCloseExceptionTest {
     private static Process startChild(Path dir, String mode, File output) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class)
@@ -156,7 +170,10 @@ class BeforeCloseExceptionTest {
             });
             AtomicReference<CefBrowser> browser = new AtomicReference<>();
             SwingUtilities.invokeAndWait(() -> {
-                browser.set(client.createBrowser("data:text/html,test", true, false));
+                // Create the context here: made on another thread, it may not be ready when
+                // the browser needs it.
+                browser.set(client.createBrowser(
+                        "data:text/html,test", true, false, CefRequestContext.createContext(null)));
                 JFrame window = new JFrame();
                 window.add(browser.get().getUIComponent());
                 window.setSize(400, 300);
@@ -168,6 +185,10 @@ class BeforeCloseExceptionTest {
             closed.await();
             // The close callback runs on the EDT, so it has ended after this.
             SwingUtilities.invokeAndWait(() -> System.out.println("browser closed"));
+            // The browser disposes its context when it closes.
+            CefNative context = (CefNative) browser.get().getRequestContext();
+            System.out.println(
+                    "context disposed=" + (context.getNativeRef("CefRequestContext") == 0));
             // Browser creation caches this context. CEF checks in Debug that it is
             // released before shutdown.
             CefRequestContext.getGlobalContext().dispose();
