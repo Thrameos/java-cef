@@ -52,6 +52,14 @@ class BeforeCloseExceptionTest {
                 "the exception was not reported");
     }
 
+    // Not only a RuntimeException can leave the handler.
+    @Test
+    void shutdownAfterError() throws Exception {
+        String output = runChild("error");
+        assertCleanedUp(output);
+        assertTrue(output.contains("AssertionError: test error"), "the error was not reported");
+    }
+
     // Control: the same handler without the exception.
     @Test
     void shutdownWithoutException() throws Exception {
@@ -166,6 +174,7 @@ class BeforeCloseExceptionTest {
                 public void onBeforeClose(CefBrowser browser) {
                     closed.countDown();
                     if (mode.equals("throw")) throw new IllegalStateException("test exception");
+                    if (mode.equals("error")) throw new AssertionError("test error");
                 }
             });
             AtomicReference<CefBrowser> browser = new AtomicReference<>();
