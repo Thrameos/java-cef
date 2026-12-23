@@ -33,20 +33,38 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.swing.SwingUtilities;
 
 // CefApp.dispose() on one thread must not deadlock with the close of a client's
-// last browser on the CEF UI thread.
+// last browser on the CEF UI thread, and must finish each client exactly once.
 class CefAppDisposeWhileClosingTest {
     @Test
     void disposeWhileLastBrowserCloses() throws Exception {
-        assertTrue(runChild("during").contains("RESULT terminated"), "CefApp did not terminate");
+        assertFinishedOnce(runChild("during"));
+    }
+
+    // The browser closes inside CefClient.dispose(), which then still holds the
+    // client's lock when the client finishes.
+    @Test
+    void disposeWhileClientClosesItsBrowser() throws Exception {
+        assertFinishedOnce(runChild("nested"));
+    }
+
+    @Test
+    void disposeWithOpenBrowser() throws Exception {
+        assertFinishedOnce(runChild("open"));
     }
 
     @Test
     void disposeAfterLastBrowserClosed() throws Exception {
-        assertTrue(runChild("after").contains("RESULT terminated"), "CefApp did not terminate");
+        assertFinishedOnce(runChild("after"));
+    }
+
+    private static void assertFinishedOnce(String output) {
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+        assertTrue(output.contains("finished=1 "), "client was not finished exactly once");
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -89,6 +107,7 @@ class CefAppDisposeWhileClosingTest {
     private static Process startChild(Path dir, String mode, File output) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class)
@@ -127,12 +146,9 @@ class CefAppDisposeWhileClosingTest {
             CefSettings settings = new CefSettings();
             settings.windowless_rendering_enabled = true;
             settings.root_cache_path = args[1];
-            boolean during = mode.equals("during");
+            boolean during = mode.equals("during") || mode.equals("nested");
             PausingFocusManager focusManager = new PausingFocusManager(Thread.currentThread());
-            if (during) KeyboardFocusManager.setCurrentKeyboardFocusManager(focusManager);
-            int initialListeners = KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                                           .getPropertyChangeListeners()
-                                           .length;
+            KeyboardFocusManager.setCurrentKeyboardFocusManager(focusManager);
             CefApp app = CefApp.getInstance(settings);
             CefClient client = app.createClient();
             CountDownLatch created = new CountDownLatch(1);
@@ -145,24 +161,26 @@ class CefAppDisposeWhileClosingTest {
             client.createBrowser("about:blank", true, false).createImmediately();
             created.await();
 
-            focusManager.armed_ = true;
-            client.dispose();
-            if (during) {
-                focusManager.paused_.await();
-            } else {
-                // The cleanup removes the client's focus listener. It runs on the EDT, so
-                // it has finished once the EDT runs another task.
-                while (KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                                .getPropertyChangeListeners()
-                                .length
-                        > initialListeners)
-                    Thread.sleep(10);
+            focusManager.armed_ = during;
+            if (mode.equals("nested"))
+                SwingUtilities.invokeLater(client::dispose);
+            else if (!mode.equals("open"))
+                client.dispose();
+            if (during) focusManager.paused_.await();
+            if (mode.equals("after")) {
+                // The client finishes on the EDT, so it is done once the EDT runs another
+                // task.
+                while (focusManager.finished_.get() == 0) Thread.sleep(10);
                 SwingUtilities.invokeAndWait(() -> {});
             }
             // Browser creation caches the global context.
             CefRequestContext.getGlobalContext().dispose();
             app.dispose();
             terminated_.await();
+            System.out.println("finished=" + focusManager.finished_.get() + " time(s)");
+            // Disposing the client again must be harmless, even now. The controls leave
+            // this out.
+            if (during) client.dispose();
             finish("terminated");
         }
 
@@ -215,10 +233,11 @@ class CefAppDisposeWhileClosingTest {
         }
 
         // CefClient removes its focus listener while it cleans up after its last
-        // browser. Pause that step until |disposer| is blocked, to make the timing
-        // repeatable.
+        // browser. Count that, and pause that step until |disposer| is blocked, to
+        // make the timing repeatable.
         private static class PausingFocusManager extends DefaultKeyboardFocusManager {
             private final CountDownLatch paused_ = new CountDownLatch(1);
+            private final AtomicInteger finished_ = new AtomicInteger();
             private final Thread disposer_;
             private volatile boolean armed_ = false;
 
@@ -229,6 +248,9 @@ class CefAppDisposeWhileClosingTest {
             @Override
             public void removePropertyChangeListener(PropertyChangeListener listener) {
                 super.removePropertyChangeListener(listener);
+                if (listener == null || !listener.getClass().getName().startsWith("org.cef."))
+                    return;
+                finished_.incrementAndGet();
                 if (!armed_ || paused_.getCount() == 0) return;
                 paused_.countDown();
                 // Give up after 5 seconds, in case the disposer is never blocked.
