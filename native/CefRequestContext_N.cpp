@@ -161,8 +161,11 @@ Java_org_cef_browser_CefRequestContext_1N_N_1SetPreference(JNIEnv* env,
 
   CefString name = GetJNIString(env, jname);
   CefRefPtr<CefValue> value = GetCefValueFromJNIObject(env, jvalue);
-  if (!value)
-    return NewJNIString(env, "no value to set");
+  if (!value) {
+    return NewJNIString(env, jvalue ? "value cannot be converted: unsupported "
+                                      "type, key or nesting, or unreadable"
+                                    : "no value to set");
+  }
 
   CefString error;
   bool result = context->SetPreference(name, value, error);

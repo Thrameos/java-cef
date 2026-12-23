@@ -103,6 +103,12 @@ public abstract class CefRequestContext {
      * value is set successfully, an error string otherwise. If |value| is NULL the
      * preference will be restored to its default value. If setting the preference
      * fails then a detailed description of the problem will be returned.
+     * <p>
+     * |value| can be a Boolean, Integer, Double, String, ByteBuffer, Map or List. The keys of a Map
+     * must be non-empty strings. Maps and lists can contain null and can be nested up to 100 levels
+     * deep. If a Map or List breaks these rules, contains a value of another type or cannot be
+     * read, nothing is set and an error string is returned.
+     * <p>
      * This method must be called on the browser process UI thread, otherwise it will always return
      * an error string.
      */
