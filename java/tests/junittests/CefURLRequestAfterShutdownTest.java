@@ -5,6 +5,7 @@
 package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
@@ -121,7 +122,9 @@ class CefURLRequestAfterShutdownTest {
                 String text = new String(Files.readAllBytes(crash.toPath()));
                 System.out.println(text.split("siginfo:")[0]);
             }
-            return read(output);
+            String text = read(output);
+            if (text.contains("RESULT returned")) assertEquals(0, child.exitValue(), "exit code");
+            return text;
         } finally {
             child.destroyForcibly();
         }
@@ -215,6 +218,10 @@ class CefURLRequestAfterShutdownTest {
                 SwingUtilities.invokeAndWait(() -> call(mode, running, request, urlRequest));
             else
                 call(mode, running, request, urlRequest);
+            if (running) {
+                app.dispose();
+                terminated_.await();
+            }
             finish("returned");
         }
 
