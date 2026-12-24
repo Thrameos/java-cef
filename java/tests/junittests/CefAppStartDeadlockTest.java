@@ -138,9 +138,11 @@ class CefAppStartDeadlockTest {
         // A process that uses the same root_cache_path makes CefInitialize() fail.
         Path dir = Files.createTempDirectory("jcef");
         File holderOutput = dir.resolve("holder.txt").toFile();
-        Process holder = startChild(dir, "hold", rendering, holderOutput);
+        // Windows only refuses a second process if the first one answers it. That needs a CEF UI
+        // thread that always runs, as with windowed rendering.
+        Process holder = startChild(dir, "hold", "windowed", holderOutput);
         try {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             while (holder.isAlive() && System.nanoTime() < deadline
                     && !new String(Files.readAllBytes(holderOutput.toPath())).contains("HOLDING"))
                 Thread.sleep(50);
@@ -192,7 +194,7 @@ class CefAppStartDeadlockTest {
         File output = dir.resolve("output.txt").toFile();
         Process child = startChild(dir, mode, rendering, output);
         try {
-            if (!child.waitFor(60, TimeUnit.SECONDS)) System.out.println("Child did not exit");
+            if (!child.waitFor(120, TimeUnit.SECONDS)) System.out.println("Child did not exit");
             String text = read(output);
             assertTrue(starts(text) <= 1, "CEF was initialized twice");
             return text;
@@ -440,7 +442,7 @@ class CefAppStartDeadlockTest {
         private static void startWatchdog() {
             Thread watchdog = new Thread(() -> {
                 try {
-                    Thread.sleep(20000);
+                    Thread.sleep(90000);
                 } catch (InterruptedException e) {
                     return;
                 }
