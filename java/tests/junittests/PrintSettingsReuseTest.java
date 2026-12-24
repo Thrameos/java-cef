@@ -25,6 +25,8 @@ import org.cef.handler.CefLoadHandlerAdapter;
 import org.cef.handler.CefPrintHandlerAdapter;
 import org.cef.misc.CefPrintSettings;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.Dimension;
 import java.awt.Rectangle;
@@ -48,6 +50,7 @@ import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
 // Using one CefPrintSettings object for two print jobs must not crash the JVM.
+@EnabledOnOs(OS.LINUX) // CEF only uses CefPrintHandler there.
 class PrintSettingsReuseTest {
     // The second Continue() is rejected, and the callback still works after that.
     @Test
