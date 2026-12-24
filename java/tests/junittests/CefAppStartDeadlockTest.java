@@ -8,16 +8,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
 import org.cef.CefApp.CefAppState;
+import org.cef.CefClient;
 import org.cef.CefSettings;
+import org.cef.SystemBootstrap;
 import org.cef.handler.CefAppHandlerAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
 import java.awt.AWTEvent;
+import java.awt.DefaultKeyboardFocusManager;
 import java.awt.EventQueue;
+import java.awt.KeyboardFocusManager;
+import java.awt.SecondaryLoop;
 import java.awt.Toolkit;
+import java.beans.PropertyChangeListener;
 import java.io.File;
+import java.io.PrintStream;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MonitorInfo;
 import java.lang.management.ThreadInfo;
@@ -26,8 +33,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.swing.SwingUtilities;
 
@@ -57,15 +68,68 @@ class CefAppStartDeadlockTest {
     // before it is initialized.
     @Test
     void disposeWhileCreateClientStarts() throws Exception {
-        assertTrue(runChild("early").contains("RESULT terminated"), "CefApp did not terminate");
+        String output = runChild("early");
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+        // CefApp prints this if CEF was running.
+        assertTrue(output.contains("shutdown on"), "CefApp terminated before CEF started");
     }
 
-    // An interrupt must neither get lost nor give the caller a CefApp that is not ready.
+    // dispose() on another thread while an application handler runs a nested event loop
+    // must wait with the shutdown until initialization is over.
     @Test
-    void getInstanceWhileInterrupted() throws Exception {
+    void disposeInNestedEventLoop() throws Exception {
+        String output = runChild("nested");
+        assertTrue(output.contains("nested loop left"), "handler did not finish");
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+        assertTrue(output.contains("shutdown on"), "CefApp terminated before CEF started");
+    }
+
+    // An application must not see the states in another order than they had.
+    @Test
+    void disposeWhileInitializedIsReported() throws Exception {
+        assertTrue(runChild("order").contains(
+                           "states [NEW, INITIALIZING, INITIALIZED, SHUTTING_DOWN, TERMINATED]"),
+                "wrong order of states");
+    }
+
+    // The EDT interrupts a thread in getInstance() and waits until the call has returned.
+    // The interrupt must not get lost, and must not end the next createClient() as well.
+    @Test
+    void getInstanceInterruptedByEdt() throws Exception {
         String output = runChild("interrupted");
-        assertTrue(output.contains("interrupted=true"), "getInstance() lost the interrupt");
-        assertTrue(output.contains("RESULT done"), "getInstance() returned too early");
+        assertTrue(output.contains("version=null interrupted=true"),
+                "getInstance() lost the interrupt or waited for the EDT");
+        assertTrue(output.contains("state=INITIALIZED interrupted=true"),
+                "createClient() did not wait or lost the interrupt");
+        assertTrue(output.contains("RESULT done"), "getInstance() hung");
+    }
+
+    // The EDT creates a client before it got to the first step of the start.
+    @Test
+    void createClientOnEdtAfterInterrupt() throws Exception {
+        assertTrue(runChild("interruptedEdt").contains("RESULT done"), "createClient() failed");
+    }
+
+    @Test
+    void createClientOnEdtInitializes() throws Exception {
+        assertTrue(runChild("edt").contains("RESULT INITIALIZED"), "CefApp is not initialized");
+    }
+
+    @Test
+    void secondCreateClientWaits() throws Exception {
+        assertTrue(runChild("second").contains("RESULT INITIALIZED"),
+                "createClient() did not wait for the start on another thread");
+    }
+
+    @Test
+    void getInstanceOnTwoThreadsCreatesOne() throws Exception {
+        assertTrue(runChild("oneInstance").contains("RESULT same"), "there are two instances");
+    }
+
+    @Test
+    void createClientWhileDisposing() throws Exception {
+        assertTrue(runChild("addClient").contains("RESULT client disposed"),
+                "dispose() missed the new client");
     }
 
     // An application handler that runs during initialization can use CefApp.
@@ -83,12 +147,30 @@ class CefAppStartDeadlockTest {
                 "createClient() did not report the failed start");
     }
 
-    // CefApp.startup() loads the library, except on Windows.
+    @Test
+    void createClientAfterError() throws Exception {
+        assertTrue(runChild("error").contains("RESULT threw state=INITIALIZATION_FAILED"),
+                "createClient() did not report the failed start");
+    }
+
+    // CefApp.startup() loads the library, except on Windows. An application can call it
+    // late and try again.
     @Test
     @DisabledOnOs({OS.MAC, OS.WINDOWS})
-    void getInstanceWithoutStartup() throws Exception {
-        assertTrue(runChild("noStartup").contains("RESULT threw java.lang.UnsatisfiedLinkError"),
+    void getInstanceBeforeStartup() throws Exception {
+        assertStartsLate(runChild("lateStartup"));
+    }
+
+    @Test
+    @DisabledOnOs({OS.MAC, OS.WINDOWS})
+    void getInstanceBeforeStartupOnEdt() throws Exception {
+        assertStartsLate(runChild("lateStartupEdt"));
+    }
+
+    private static void assertStartsLate(String output) {
+        assertTrue(output.contains("getInstance threw java.lang.UnsatisfiedLinkError"),
                 "getInstance() did not report the missing library");
+        assertTrue(output.contains("RESULT INITIALIZED"), "CefApp did not start later");
     }
 
     // The same start sequence with an EDT that is busy but does not use CefApp.
@@ -157,27 +239,50 @@ class CefAppStartDeadlockTest {
     // scenario needs its own JVM.
     public static class Child {
         private static final CountDownLatch terminated_ = new CountDownLatch(1);
+        private static final List<CefAppState> states_ = new CopyOnWriteArrayList<>();
 
         public static void main(String[] args) throws Exception {
             String mode = args[0];
             startWatchdog();
-            if (mode.equals("noStartup")) {
-                try {
-                    CefApp.getInstance();
-                } catch (UnsatisfiedLinkError e) {
-                    finish("threw " + e);
-                }
-                finish("no error");
+            if (mode.equals("lateStartup")) failToStart();
+            if (mode.equals("lateStartupEdt")) SwingUtilities.invokeAndWait(Child::failToStart);
+            Thread main = Thread.currentThread();
+            if (mode.equals("oneInstance")) {
+                CompletableFuture<CefApp> other = new CompletableFuture<>();
+                CefApp.startup(new String[0]);
+                // Start AWT, so that no thread has to wait for that in the constructor.
+                SwingUtilities.invokeAndWait(() -> {});
+                AtomicBoolean started = new AtomicBoolean();
+                // The constructor of CefApp calls this.
+                SystemBootstrap.setLoader(name -> {
+                    if (!started.getAndSet(true))
+                        startAndWaitUntilStuck(() -> other.complete(CefApp.getInstance()));
+                    System.loadLibrary(name);
+                });
+                finish(CefApp.getInstance() == other.get() ? "same" : "different");
             }
             if (!CefApp.startup(new String[0])) throw new IllegalStateException("startup failed");
             CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
                 @Override
                 public void stateHasChanged(CefAppState state) {
+                    states_.add(state);
                     if (state == CefAppState.TERMINATED) terminated_.countDown();
                 }
 
                 @Override
                 public void onContextInitialized() {
+                    if (mode.equals("nested")) {
+                        SecondaryLoop loop = Toolkit.getDefaultToolkit()
+                                                     .getSystemEventQueue()
+                                                     .createSecondaryLoop();
+                        new Thread(() -> {
+                            CefApp.getInstance().dispose();
+                            // Runs after the shutdown that dispose() has queued.
+                            SwingUtilities.invokeLater(loop::exit);
+                        }).start();
+                        loop.enter();
+                        System.out.println("nested loop left");
+                    }
                     if (!mode.equals("handler")) return;
                     CefApp.getInstance().createClient();
                     System.out.println("handler created a client");
@@ -211,18 +316,101 @@ class CefAppStartDeadlockTest {
                 }
                 terminated_.await();
                 finish("terminated");
-            } else if (mode.equals("interrupted")) {
-                CountDownLatch done = occupyEdt(() -> {});
-                Thread.currentThread().interrupt();
+            } else if (mode.equals("nested")) {
+                createClientAndTerminate(CefApp.getInstance(settings));
+            } else if (mode.equals("order")) {
                 CefApp app = CefApp.getInstance(settings);
-                System.out.println("interrupted=" + Thread.interrupted());
-                if (done.getCount() > 0) finish("EDT still busy");
+                Toolkit.getDefaultToolkit().getSystemEventQueue().push(new EventQueue() {
+                    private boolean disposed_ = false;
+
+                    // Dispose CefApp just before the EDT queues the report of INITIALIZED.
+                    @Override
+                    public void postEvent(AWTEvent event) {
+                        if (!disposed_ && SwingUtilities.isEventDispatchThread()
+                                && CefApp.getState() == CefAppState.INITIALIZED) {
+                            disposed_ = true;
+                            startAndWaitUntilStuck(app::dispose);
+                        }
+                        super.postEvent(event);
+                    }
+                });
+                createClientAndTerminate(app);
+            } else if (mode.startsWith("interrupted")) {
+                CompletableFuture<CefApp> returned = new CompletableFuture<>();
+                occupyEdt(() -> {
+                    main.interrupt();
+                    CefApp app = returned.join();
+                    if (mode.equals("interruptedEdt")) app.createClient();
+                });
+                CefApp app = CefApp.getInstance(settings);
+                System.out.println(
+                        "version=" + app.getVersion() + " interrupted=" + Thread.interrupted());
+                // Must not wait either.
+                CefApp.getInstance();
+                main.interrupt();
+                returned.complete(app);
                 app.createClient();
+                System.out.println(
+                        "state=" + CefApp.getState() + " interrupted=" + Thread.interrupted());
+            } else if (mode.equals("edt")) {
+                CefApp app = CefApp.getInstance(settings);
+                SwingUtilities.invokeAndWait(() -> {
+                    app.createClient();
+                    finish("" + CefApp.getState());
+                });
+            } else if (mode.equals("second")) {
+                CefApp app = CefApp.getInstance(settings);
+                CountDownLatch release = new CountDownLatch(1);
+                SwingUtilities.invokeLater(() -> await(release));
+                startAndWaitUntilStuck(app::createClient);
+                CompletableFuture<CefAppState> state = new CompletableFuture<>();
+                startAndWaitUntilStuck(() -> {
+                    app.createClient();
+                    state.complete(CefApp.getState());
+                });
+                release.countDown();
+                finish("" + state.get());
+            } else if (mode.equals("addClient")) {
+                CefApp app = CefApp.getInstance(settings);
+                app.createClient().dispose();
+                AtomicBoolean started = new AtomicBoolean();
+                KeyboardFocusManager.setCurrentKeyboardFocusManager(
+                        new DefaultKeyboardFocusManager() {
+                            // The constructor of CefClient calls this.
+                            @Override
+                            public void addPropertyChangeListener(PropertyChangeListener listener) {
+                                super.addPropertyChangeListener(listener);
+                                if (Thread.currentThread() == main && !started.getAndSet(true))
+                                    startAndWaitUntilStuck(app::dispose);
+                            }
+                        });
+                CefClient client = app.createClient();
+                terminated_.await();
+                try {
+                    client.createBrowser("about:blank", true, false);
+                } catch (IllegalStateException e) {
+                    finish("client disposed");
+                }
+                finish("client not disposed");
+            } else if (mode.startsWith("lateStartup")) {
+                CefApp.getInstance(settings).createClient();
+                finish("" + CefApp.getState());
             } else if (mode.equals("handler")) {
                 CefApp.getInstance(settings).createClient();
-            } else if (mode.equals("badPath")) {
+            } else if (mode.equals("badPath") || mode.equals("error")) {
                 CefApp app = CefApp.getInstance(settings);
-                System.setProperty("java.library.path", "\0");
+                if (mode.equals("badPath")) {
+                    System.setProperty("java.library.path", "\0");
+                } else {
+                    PrintStream out = System.out;
+                    System.setOut(new PrintStream(out, true) {
+                        @Override
+                        public void println(String text) {
+                            if (text.startsWith("initialize on")) throw new Error("test");
+                            super.println(text);
+                        }
+                    });
+                }
                 try {
                     app.createClient();
                 } catch (IllegalStateException e) {
@@ -243,6 +431,40 @@ class CefAppStartDeadlockTest {
                 }
             }
             finish("done");
+        }
+
+        private static void failToStart() {
+            try {
+                CefApp.getInstance();
+            } catch (UnsatisfiedLinkError e) {
+                System.out.println("getInstance threw " + e);
+            }
+        }
+
+        private static void createClientAndTerminate(CefApp app) throws Exception {
+            try {
+                app.createClient();
+            } catch (IllegalStateException e) {
+                System.out.println("createClient threw " + e);
+            }
+            terminated_.await();
+            System.out.println("states " + states_);
+            finish("terminated");
+        }
+
+        private static void await(CountDownLatch latch) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        // Runs |action| on a new thread. Returns when it has ended or waits in CefApp.
+        private static void startAndWaitUntilStuck(Runnable action) {
+            Thread thread = new Thread(action);
+            thread.start();
+            while (thread.isAlive() && !isWaitingInCefApp(thread)) Thread.yield();
         }
 
         private static void finish(String result) {
@@ -334,7 +556,8 @@ class CefAppStartDeadlockTest {
         }
 
         private static boolean isWaitingInCefApp(Thread thread) {
-            if (thread.getState() != Thread.State.WAITING) return false;
+            Thread.State state = thread.getState();
+            if (state != Thread.State.WAITING && state != Thread.State.BLOCKED) return false;
             for (StackTraceElement frame : thread.getStackTrace())
                 if (frame.getClassName().equals(CefApp.class.getName())) return true;
             return false;
