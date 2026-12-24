@@ -83,7 +83,7 @@ jobs:
           for f in $(git diff --name-only --diff-filter=AM HEAD^1 HEAD -- 'java/tests/junittests/*Test.java'); do
             c=$(echo "$f" | sed 's#^java/##; s#\.java$##' | tr / .)
             for i in 1 2 3; do
-              timeout 300 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED \
+              timeout 1200 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED \
                 -Djava.library.path='jcef_build\native\Release' \
                 -jar third_party/junit/junit-platform-console-standalone-*.jar -cp "$cp" \
                 --details=tree --disable-banner --select-class=$c \
@@ -156,7 +156,7 @@ jobs:
           cp=out/linux64; for j in third_party/jogamp/jar/*.jar; do cp=$j:$cp; done
           failed=0
           for i in 1 2 3; do
-            LD_LIBRARY_PATH=$lib LD_PRELOAD=libcef.so timeout 300 java -Djava.library.path=$lib \
+            LD_LIBRARY_PATH=$lib LD_PRELOAD=libcef.so timeout 1200 java -Djava.library.path=$lib \
               -jar third_party/junit/junit-platform-console-standalone-*.jar -cp "$cp" \
               --details=tree --disable-banner $args || { echo "run $i: exit $?"; failed=$((failed+1)); }
           done

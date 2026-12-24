@@ -37,8 +37,11 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
         }
     }
 
+    // The methods below are synchronized because dispose() and CefPrintDialogCallback.Continue()
+    // release the CEF object, maybe while another thread uses it.
+
     @Override
-    public void dispose() {
+    public synchronized void dispose() {
         try {
             N_Dispose(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -47,7 +50,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public boolean isValid() {
+    public synchronized boolean isValid() {
         try {
             return N_IsValid(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -57,7 +60,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public boolean isReadOnly() {
+    public synchronized boolean isReadOnly() {
         try {
             return N_IsReadOnly(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -67,7 +70,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setOrientation(boolean landscape) {
+    public synchronized void setOrientation(boolean landscape) {
         try {
             N_SetOrientation(N_CefHandle, landscape);
         } catch (UnsatisfiedLinkError ule) {
@@ -76,7 +79,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public boolean isLandscape() {
+    public synchronized boolean isLandscape() {
         try {
             return N_IsLandscape(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -86,8 +89,11 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setPrinterPrintableArea(Dimension physical_size_device_units,
+    public synchronized void setPrinterPrintableArea(Dimension physical_size_device_units,
             Rectangle printable_area_device_units, boolean landscape_needs_flip) {
+        if (physical_size_device_units == null || printable_area_device_units == null) {
+            throw new IllegalArgumentException("size or area was null");
+        }
         try {
             N_SetPrinterPrintableArea(N_CefHandle, physical_size_device_units,
                     printable_area_device_units, landscape_needs_flip);
@@ -97,7 +103,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setDeviceName(String name) {
+    public synchronized void setDeviceName(String name) {
         try {
             N_SetDeviceName(N_CefHandle, name);
         } catch (UnsatisfiedLinkError ule) {
@@ -106,7 +112,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public String getDeviceName() {
+    public synchronized String getDeviceName() {
         try {
             return N_GetDeviceName(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -116,7 +122,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setDPI(int dpi) {
+    public synchronized void setDPI(int dpi) {
         try {
             N_SetDPI(N_CefHandle, dpi);
         } catch (UnsatisfiedLinkError ule) {
@@ -125,7 +131,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public int getDPI() {
+    public synchronized int getDPI() {
         try {
             return N_GetDPI(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -135,7 +141,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setPageRanges(Vector<CefPageRange> ranges) {
+    public synchronized void setPageRanges(Vector<CefPageRange> ranges) {
         try {
             N_SetPageRanges(N_CefHandle, ranges);
         } catch (UnsatisfiedLinkError ule) {
@@ -144,7 +150,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public int getPageRangesCount() {
+    public synchronized int getPageRangesCount() {
         try {
             return N_GetPageRangesCount(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -154,7 +160,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void getPageRanges(Vector<CefPageRange> ranges) {
+    public synchronized void getPageRanges(Vector<CefPageRange> ranges) {
         try {
             N_GetPageRanges(N_CefHandle, ranges);
         } catch (UnsatisfiedLinkError ule) {
@@ -163,7 +169,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setSelectionOnly(boolean selection_only) {
+    public synchronized void setSelectionOnly(boolean selection_only) {
         try {
             N_SetSelectionOnly(N_CefHandle, selection_only);
         } catch (UnsatisfiedLinkError ule) {
@@ -172,7 +178,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public boolean isSelectionOnly() {
+    public synchronized boolean isSelectionOnly() {
         try {
             return N_IsSelectionOnly(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -182,7 +188,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setCollate(boolean collate) {
+    public synchronized void setCollate(boolean collate) {
         try {
             N_SetCollate(N_CefHandle, collate);
         } catch (UnsatisfiedLinkError ule) {
@@ -191,7 +197,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public boolean willCollate() {
+    public synchronized boolean willCollate() {
         try {
             return N_WillCollate(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -201,7 +207,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setColorModel(ColorModel model) {
+    public synchronized void setColorModel(ColorModel model) {
         try {
             N_SetColorModel(N_CefHandle, model);
         } catch (UnsatisfiedLinkError ule) {
@@ -210,7 +216,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public ColorModel getColorModel() {
+    public synchronized ColorModel getColorModel() {
         try {
             return N_GetColorModel(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -220,7 +226,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setCopies(int copies) {
+    public synchronized void setCopies(int copies) {
         try {
             N_SetCopies(N_CefHandle, copies);
         } catch (UnsatisfiedLinkError ule) {
@@ -229,7 +235,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public int getCopies() {
+    public synchronized int getCopies() {
         try {
             return N_GetCopies(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
@@ -239,7 +245,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public void setDuplexMode(DuplexMode mode) {
+    public synchronized void setDuplexMode(DuplexMode mode) {
         try {
             N_SetDuplexMode(N_CefHandle, mode);
         } catch (UnsatisfiedLinkError ule) {
@@ -248,7 +254,7 @@ class CefPrintSettings_N extends CefPrintSettings implements CefNative {
     }
 
     @Override
-    public DuplexMode getDuplexMode() {
+    public synchronized DuplexMode getDuplexMode() {
         try {
             return N_GetDuplexMode(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {

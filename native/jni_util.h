@@ -7,6 +7,7 @@
 
 #include <jni.h>
 #include <vector>
+#include "context.h"
 #include "include/cef_base.h"
 #include "include/cef_browser.h"
 #include "include/cef_frame.h"
@@ -94,15 +95,28 @@ size_t GetJNIByteBufferLength(JNIEnv* env, jobject jbyteBuffer);
 
 CefMessageRouterConfig GetJNIMessageRouterConfig(JNIEnv* env, jobject jConfig);
 
-CefRefPtr<CefValue> GetCefValueFromJNIObject(JNIEnv* env, jobject obj);
+// Convert a Java value. Returns nullptr if |obj| is null or if it, or a key or
+// value inside it, cannot be converted. |error| then says what is wrong and
+// where, starting with the innermost key or index. |depth| is the number of
+// maps and lists around |obj|.
+CefRefPtr<CefValue> GetCefValueFromJNIObject(JNIEnv* env,
+                                             jobject obj,
+                                             CefString& error,
+                                             int depth = 0);
 CefRefPtr<CefValue> GetCefValueFromJNIBoolean(JNIEnv* env, const jobject& obj);
 CefRefPtr<CefValue> GetCefValueFromJNIInteger(JNIEnv* env, const jobject& obj);
 CefRefPtr<CefValue> GetCefValueFromJNIDouble(JNIEnv* env, const jobject& obj);
 CefRefPtr<CefValue> GetCefValueFromJNIString(JNIEnv* env, const jobject& obj);
 CefRefPtr<CefValue> GetCefValueFromJNIByteBuffer(JNIEnv* env,
                                                  const jobject& obj);
-CefRefPtr<CefValue> GetCefValueFromJNIMap(JNIEnv* env, const jobject& obj);
-CefRefPtr<CefValue> GetCefValueFromJNIList(JNIEnv* env, const jobject& obj);
+CefRefPtr<CefValue> GetCefValueFromJNIMap(JNIEnv* env,
+                                          const jobject& obj,
+                                          CefString& error,
+                                          int depth);
+CefRefPtr<CefValue> GetCefValueFromJNIList(JNIEnv* env,
+                                           const jobject& obj,
+                                           CefString& error,
+                                           int depth);
 
 // Create a new JNI error code.
 jobject NewJNIErrorCode(JNIEnv* env, cef_errorcode_t errorCode);
@@ -250,6 +264,12 @@ bool IsJNIEnumValue(JNIEnv* env,
 #define JNI_GET_BROWSER_OR_RETURN(env, jbrowser, ...) \
   GetJNIBrowser(env, jbrowser);                       \
   if (!browser.get())                                 \
+    return __VA_ARGS__;
+
+// Return early if CEF has already been shut down. Java finalizers can call
+// native methods after CefApp shutdown, when CEF objects must not be used.
+#define JNI_REQUIRE_CEF_ALIVE_OR_RETURN(...) \
+  if (!Context::GetInstance())               \
     return __VA_ARGS__;
 
 #endif  // JCEF_NATIVE_JNI_UTIL_H_

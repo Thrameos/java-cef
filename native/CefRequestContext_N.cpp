@@ -78,6 +78,10 @@ JNIEXPORT jboolean JNICALL
 Java_org_cef_browser_CefRequestContext_1N_N_1HasPreference(JNIEnv* env,
                                                            jobject obj,
                                                            jstring jname) {
+  // Documented to return false when not called on the UI thread.
+  if (!CefCurrentlyOn(TID_UI))
+    return JNI_FALSE;
+
   CefRefPtr<CefRequestContext> context =
       GetCefFromJNIObject<CefRequestContext>(env, obj, "CefRequestContext");
   if (!context.get())
@@ -91,6 +95,10 @@ JNIEXPORT jobject JNICALL
 Java_org_cef_browser_CefRequestContext_1N_N_1GetPreference(JNIEnv* env,
                                                            jobject obj,
                                                            jstring jname) {
+  // Documented to return null when not called on the UI thread.
+  if (!CefCurrentlyOn(TID_UI))
+    return nullptr;
+
   CefRefPtr<CefRequestContext> context =
       GetCefFromJNIObject<CefRequestContext>(env, obj, "CefRequestContext");
   if (!context.get())
@@ -109,6 +117,10 @@ Java_org_cef_browser_CefRequestContext_1N_N_1GetAllPreferences(
     JNIEnv* env,
     jobject obj,
     jboolean includeDefaults) {
+  // Documented to return null when not called on the UI thread.
+  if (!CefCurrentlyOn(TID_UI))
+    return nullptr;
+
   CefRefPtr<CefRequestContext> context =
       GetCefFromJNIObject<CefRequestContext>(env, obj, "CefRequestContext");
   if (!context.get())
@@ -137,6 +149,10 @@ JNIEXPORT jboolean JNICALL
 Java_org_cef_browser_CefRequestContext_1N_N_1CanSetPreference(JNIEnv* env,
                                                               jobject obj,
                                                               jstring jname) {
+  // Documented to return false when not called on the UI thread.
+  if (!CefCurrentlyOn(TID_UI))
+    return JNI_FALSE;
+
   CefRefPtr<CefRequestContext> context =
       GetCefFromJNIObject<CefRequestContext>(env, obj, "CefRequestContext");
   if (!context.get())
@@ -160,11 +176,17 @@ Java_org_cef_browser_CefRequestContext_1N_N_1SetPreference(JNIEnv* env,
     return NewJNIString(env, "no request context");
 
   CefString name = GetJNIString(env, jname);
-  CefRefPtr<CefValue> value = GetCefValueFromJNIObject(env, jvalue);
-  if (!value)
-    return NewJNIString(env, "no value to set");
-
   CefString error;
+  // A null value restores the preference to its default value.
+  CefRefPtr<CefValue> value;
+  if (jvalue) {
+    value = GetCefValueFromJNIObject(env, jvalue, error);
+    if (!value)
+      return NewJNIString(env, error);
+  }
+
+  // CEF can fail without setting |error|. Do not report a text from above then.
+  error = "preference was not set";
   bool result = context->SetPreference(name, value, error);
   if (!result)
     return NewJNIString(env, error);

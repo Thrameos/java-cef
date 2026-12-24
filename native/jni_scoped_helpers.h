@@ -8,6 +8,7 @@
 #include <jni.h>
 
 #include <string>
+#include <vector>
 
 #include "include/cef_auth_callback.h"
 #include "include/cef_browser.h"
@@ -19,6 +20,8 @@
 #include "include/cef_resource_request_handler.h"
 #include "include/cef_response.h"
 #include "include/wrapper/cef_message_router.h"
+
+#include "context.h"
 
 //
 // --------
@@ -423,7 +426,13 @@ struct SetCefForJNIObjectHelper {
   }
 
   static inline void AddRef(CefBaseRefCounted* obj) { obj->AddRef(); }
-  static inline void Release(CefBaseRefCounted* obj) { obj->Release(); }
+  static inline void Release(CefBaseRefCounted* obj) {
+    // Java objects can be disposed or finalized after CEF has shut down. The
+    // reference can no longer be released safely, so leak it.
+    if (!Context::GetInstance())
+      return;
+    obj->Release();
+  }
 
   template <class T>
   static inline T* Get(CefRefPtr<T> obj) {
@@ -636,8 +645,10 @@ class ScopedJNIObject : public ScopedJNIBase<jobject> {
 
   // Invalidate the Java object on destruction.
   void SetTemporary() {
-    DCHECK(created_handle_);
-    temporary_ = true;
+    // There is nothing to invalidate if no Java object was created for a null
+    // CEF object (for example, the frame of a browser-independent request).
+    if (created_handle_)
+      temporary_ = true;
   }
 
   // Get an existing native CEF object.
@@ -767,6 +778,21 @@ class ScopedJNIMenuModel : public ScopedJNIObject<CefMenuModel> {
  public:
   // |obj| must be non-nullptr.
   ScopedJNIMenuModel(JNIEnv* env, CefRefPtr<CefMenuModel> obj);
+  ~ScopedJNIMenuModel() override;
+
+  // Invalidate the Java object on destruction, together with the submenu
+  // objects created on this thread while this object exists. Hides the
+  // non-virtual ScopedJNIObject::SetTemporary(), so call it on this type.
+  void SetTemporary();
+
+  // Returns a new Java object for |submenu|, or nullptr if |submenu| is
+  // nullptr. It is invalidated with the current temporary model, if any.
+  static jobject NewSubMenu(JNIEnv* env, CefRefPtr<CefMenuModel> submenu);
+
+ private:
+  ScopedJNIMenuModel* previous_ = nullptr;
+  bool tracking_ = false;
+  std::vector<jobject> submenus_;
 };
 
 // JNI CefMessageRouter object.
