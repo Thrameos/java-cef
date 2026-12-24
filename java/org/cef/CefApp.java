@@ -15,10 +15,6 @@ import java.io.FilenameFilter;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashSet;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
 
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -141,19 +137,13 @@ public class CefApp extends CefAppHandlerAdapter {
     private static CefAppHandler appHandler_ = null;
     private static final Object stateLock_ = new Object();
     private static CefAppState state_ = CefAppState.NONE; // Guarded by |stateLock_|.
-    // The states that stateHasChanged() has yet to report, in order.
-    private static final Queue<CefAppState> newStates_ = new ConcurrentLinkedQueue<>();
+    private final Object startLock_ = new Object(); // See startLock().
     private Timer workTimer_ = null;
     private boolean shutdownStarted_ = false; // Accessed only on the EDT.
     private boolean initializing_ = false; // CEF is starting. Accessed only on the EDT.
     private boolean initialized_ = false; // CEF did start. Accessed only on the EDT.
     private HashSet<CefClient> clients_ = new HashSet<CefClient>();
     private CefSettings settings_ = null;
-    // The two steps of the start. Each runs once, on the EDT.
-    private final FutureTask<Void> preInitializeTask_;
-    private FutureTask<Void> initializeTask_ = null;
-    // getInstance() was interrupted and did not wait for |preInitializeTask_|.
-    private volatile boolean preInitializeInterrupted_ = false;
 
     /**
      * To get an instance of this class, use the method
@@ -181,35 +171,17 @@ public class CefApp extends CefAppHandlerAdapter {
             appHandler_ = this;
         }
 
-        // Execute on the AWT event dispatching thread. getInstance() waits for the end.
-        preInitializeTask_ = new FutureTask<Void>(new Runnable() {
-            @Override
-            public void run() {
-                // Perform native pre-initialization.
-                if (!N_PreInitialize())
-                    throw new IllegalStateException("Failed to pre-initialize native code");
-            }
-        }, null);
-        SwingUtilities.invokeLater(preInitializeTask_);
-    }
-
-    /**
-     * Wait for a task that is queued for the AWT event dispatching thread (EDT). The EDT
-     * itself doesn't wait, but runs the task at once. Never call this with a CefApp lock
-     * held: the EDT can need that lock before it gets to the task.
-     */
-    private static void waitForEdtTask(FutureTask<Void> task) throws InterruptedException {
+        // Don't wait for the AWT event dispatching thread (EDT) here. It may be waiting for
+        // the lock that getInstance() holds.
         try {
-            if (SwingUtilities.isEventDispatchThread()) {
-                // Does nothing if the task has already started.
-                task.run();
-                // The task is still running if it called an application handler that
-                // called us. Waiting for it would never end.
-                if (!task.isDone()) return;
-            }
-            task.get();
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof Error) throw(Error) e.getCause();
+            // Perform native pre-initialization.
+            if (!N_PreInitialize())
+                throw new IllegalStateException("Failed to pre-initialize native code");
+            // An earlier interrupt ends here, so that it doesn't end the wait in the
+            // createClient() call that usually comes next.
+            if (!SwingUtilities.isEventDispatchThread() && Thread.interrupted())
+                throw new InterruptedException();
+        } catch (Exception e) {
             e.printStackTrace();
         }
     }
@@ -233,50 +205,23 @@ public class CefApp extends CefAppHandlerAdapter {
 
     /**
      * Get an instance of this class.
-     *
-     * The first call prepares the native code on the AWT event dispatching thread and
-     * waits for it. If the calling thread is interrupted, the call prints a stack trace and
-     * returns earlier, and the interrupted status of the thread is cleared. The native code
-     * may then not be ready until createClient() has returned.
      * @return an instance of this class
-     * @throws UnsatisfiedLinkError if a native library can't be used, for example because
-     *         startup() was not called. The next call tries again.
+     * @throws UnsatisfiedLinkError
      */
-    public static CefApp getInstance() throws UnsatisfiedLinkError {
+    public static synchronized CefApp getInstance() throws UnsatisfiedLinkError {
         return getInstance(null, null);
     }
 
-    public static CefApp getInstance(String[] args) throws UnsatisfiedLinkError {
+    public static synchronized CefApp getInstance(String[] args) throws UnsatisfiedLinkError {
         return getInstance(args, null);
     }
 
-    public static CefApp getInstance(CefSettings settings) throws UnsatisfiedLinkError {
+    public static synchronized CefApp getInstance(CefSettings settings)
+            throws UnsatisfiedLinkError {
         return getInstance(null, settings);
     }
 
-    public static CefApp getInstance(String[] args, CefSettings settings)
-            throws UnsatisfiedLinkError {
-        CefApp app = getOrCreateInstance(args, settings);
-        // Don't wait again after an interrupt: the EDT may be waiting for a thread that calls
-        // this, and a client calls this with its own lock held.
-        if (app.preInitializeInterrupted_) return app;
-        try {
-            waitForEdtTask(app.preInitializeTask_);
-        } catch (InterruptedException e) {
-            app.preInitializeInterrupted_ = true;
-            e.printStackTrace();
-        } catch (Error e) {
-            forgetInstance(app);
-            throw e;
-        }
-        return app;
-    }
-
-    private static synchronized void forgetInstance(CefApp app) {
-        if (self == app) self = null;
-    }
-
-    private static synchronized CefApp getOrCreateInstance(String[] args, CefSettings settings)
+    public static synchronized CefApp getInstance(String[] args, CefSettings settings)
             throws UnsatisfiedLinkError {
         if (settings != null) {
             if (getState() != CefAppState.NONE && getState() != CefAppState.NEW)
@@ -300,8 +245,6 @@ public class CefApp extends CefAppHandlerAdapter {
     }
 
     public final CefVersion getVersion() {
-        // The native code isn't ready yet if getInstance() was interrupted.
-        if (!preInitializeTask_.isDone()) return null;
         try {
             return N_GetVersion();
         } catch (UnsatisfiedLinkError ule) {
@@ -322,20 +265,27 @@ public class CefApp extends CefAppHandlerAdapter {
 
     private static final void setState(final CefAppState state) {
         synchronized (stateLock_) {
-            // The state only moves forward. If dispose() was called during initialization,
-            // the end of initialization must not undo that.
-            if (state.compareTo(state_) <= 0) return;
+            // If dispose() was called during initialization, the end of initialization must
+            // not undo that.
+            if (state.compareTo(state_) < 0) return;
             state_ = state;
-            newStates_.add(state);
         }
         // Execute on the AWT event dispatching thread.
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {
-                CefAppState newState = newStates_.remove();
-                if (appHandler_ != null) appHandler_.stateHasChanged(newState);
+                if (appHandler_ != null) appHandler_.stateHasChanged(state);
             }
         });
+    }
+
+    /**
+     * Returns the lock for a whole createClient() or dispose() call. The thread that starts
+     * CEF holds it while it waits for the EDT, so the EDT must not wait for it. The EDT uses
+     * the lock of this object instead, which nobody holds while waiting for the EDT.
+     */
+    private Object startLock() {
+        return SwingUtilities.isEventDispatchThread() ? this : startLock_;
     }
 
     /**
@@ -345,7 +295,13 @@ public class CefApp extends CefAppHandlerAdapter {
      * message loop is terminated and CEF is shutdown. CefApp also ends in
      * state TERMINATED if CEF failed to initialize.
      */
-    public synchronized final void dispose() {
+    public final void dispose() {
+        synchronized (startLock()) {
+            startShutdown();
+        }
+    }
+
+    private synchronized void startShutdown() {
         switch (getState()) {
             case NEW:
                 // Nothing to do inspite of invalidating the state
@@ -383,49 +339,38 @@ public class CefApp extends CefAppHandlerAdapter {
      * Creates a new client instance and returns it to the caller.
      * One client instance is responsible for one to many browser
      * instances
-     *
-     * The first call initializes CEF on the AWT event dispatching thread and waits for
-     * the end. If the calling thread is interrupted, the call returns earlier, with the
-     * interrupted status of the thread set and CefApp still in state INITIALIZING.
      * @return a new client instance
-     * @throws IllegalStateException if CEF failed to initialize or CefApp was disposed
      */
     public CefClient createClient() {
-        FutureTask<Void> initializeTask = startInitialize();
-        try {
-            if (initializeTask != null) waitForEdtTask(initializeTask);
-        } catch (InterruptedException e) {
-            // The task stays queued. Leave it to the caller to handle the interrupt.
-            Thread.currentThread().interrupt();
-        }
-        return addClient();
-    }
+        synchronized (startLock()) {
+            String libraryPath = null;
+            CefClient client;
+            synchronized (this) {
+                switch (getState()) {
+                    case NEW:
+                        libraryPath = getJcefLibPath();
+                        setState(CefAppState.INITIALIZING);
+                        break;
 
-    /**
-     * Start to initialize CEF, if that has not happened yet.
-     * @return the task to wait for, or null if CefApp was disposed before
-     */
-    private synchronized FutureTask<Void> startInitialize() {
-        if (getState() == CefAppState.NEW) {
-            String libraryPath = getJcefLibPath();
-            setState(CefAppState.INITIALIZING);
-            // Queue the task before releasing the lock, so that a dispose() on another
-            // thread can only queue shutdown() after it.
-            initializeTask_ = initialize(libraryPath);
-        }
-        return initializeTask_;
-    }
+                    case INITIALIZING:
+                        // Another thread may be waiting for the EDT to initialize CEF. The
+                        // EDT does that now, because the caller expects it to be done.
+                        if (SwingUtilities.isEventDispatchThread()) libraryPath = getJcefLibPath();
+                        break;
 
-    private synchronized CefClient addClient() {
-        switch (getState()) {
-            case INITIALIZING:
-            case INITIALIZED:
-                CefClient client = new CefClient();
+                    case INITIALIZED:
+                        break;
+
+                    default:
+                        throw new IllegalStateException("Can't crate client in state " + state_);
+                }
+                // Add the client before waiting for the EDT, so that a dispose() call on the
+                // EDT finds it.
+                client = new CefClient();
                 clients_.add(client);
-                return client;
-
-            default:
-                throw new IllegalStateException("Can't crate client in state " + state_);
+            }
+            if (libraryPath != null) initialize(libraryPath);
+            return client;
         }
     }
 
@@ -480,18 +425,18 @@ public class CefApp extends CefAppHandlerAdapter {
     }
 
     /**
-     * Initialize the context. The result is the state of CefApp after the returned task
-     * has run.
-     * @return the task, which is queued.
+     * Initialize the context.
+     * @return true on success.
      */
-    private final FutureTask<Void> initialize(final String library_path) {
+    private final void initialize(final String library_path) {
         // Execute on the AWT event dispatching thread.
-        FutureTask<Void> task = new FutureTask<Void>(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    // Not done yet if getInstance() was interrupted.
-                    waitForEdtTask(preInitializeTask_);
+        try {
+            Runnable r = new Runnable() {
+                @Override
+                public void run() {
+                    // Nothing to do if the EDT has already started CEF in its own
+                    // createClient() call, or if CefApp was disposed before the start.
+                    if (initializing_ || getState() != CefAppState.INITIALIZING) return;
 
                     System.out.println("initialize on " + Thread.currentThread()
                             + " with library path " + library_path);
@@ -542,14 +487,15 @@ public class CefApp extends CefAppHandlerAdapter {
                     } else {
                         setState(CefAppState.INITIALIZATION_FAILED);
                     }
-                } catch (Throwable e) {
-                    e.printStackTrace();
-                    setState(CefAppState.INITIALIZATION_FAILED);
                 }
-            }
-        }, null);
-        SwingUtilities.invokeLater(task);
-        return task;
+            };
+            if (SwingUtilities.isEventDispatchThread())
+                r.run();
+            else
+                SwingUtilities.invokeAndWait(r);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 
     // Called from native code after N_Initialize() was successful. If CEF has its own UI

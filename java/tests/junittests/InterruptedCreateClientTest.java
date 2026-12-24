@@ -10,9 +10,10 @@ import org.cef.CefApp;
 import org.cef.CefApp.CefAppState;
 import org.cef.CefSettings;
 import org.cef.handler.CefAppHandlerAdapter;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
@@ -35,32 +36,34 @@ import javax.swing.SwingUtilities;
 // createClient() was interrupted, so that initialization ends during dispose().
 @DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class InterruptedCreateClientTest {
-    @Test
-    void interrupted() throws Exception {
-        String output = runChild("interrupt");
+    @ParameterizedTest
+    @ValueSource(strings = {"osr", "windowed"})
+    void interrupted(String rendering) throws Exception {
+        String output = runChild("interrupt", rendering);
         assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
-        assertTrue(output.contains("interrupted=true"), "createClient() lost the interrupt");
     }
 
     // Control: the same calls without the interrupt.
-    @Test
-    void notInterrupted() throws Exception {
-        assertTrue(runChild("control").contains("RESULT terminated"), "CefApp did not terminate");
+    @ParameterizedTest
+    @ValueSource(strings = {"osr", "windowed"})
+    void notInterrupted(String rendering) throws Exception {
+        assertTrue(runChild("control", rendering).contains("RESULT terminated"),
+                "CefApp did not terminate");
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
-    private static String runChild(String mode) throws Exception {
+    private static String runChild(String mode, String rendering) throws Exception {
         Path dir = Files.createTempDirectory("jcef");
         try {
-            return runChild(dir, mode);
+            return runChild(dir, mode, rendering);
         } finally {
             delete(dir);
         }
     }
 
-    private static String runChild(Path dir, String mode) throws Exception {
+    private static String runChild(Path dir, String mode, String rendering) throws Exception {
         File output = dir.resolve("output.txt").toFile();
-        Process child = startChild(dir, mode, output);
+        Process child = startChild(dir, mode, rendering, output);
         try {
             if (!child.waitFor(60, TimeUnit.SECONDS))
                 System.out.println("Child did not exit");
@@ -91,14 +94,15 @@ class InterruptedCreateClientTest {
         return file.delete();
     }
 
-    private static Process startChild(Path dir, String mode, File output) throws Exception {
+    private static Process startChild(Path dir, String mode, String rendering, File output)
+            throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
                 "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class),
-                Child.class.getName(), mode, dir.resolve("cache").toString());
+                Child.class.getName(), mode, dir.resolve("cache").toString(), rendering);
         // Use a file, not a pipe: CEF helper processes inherit the stream.
         return builder.redirectErrorStream(true).redirectOutput(output).start();
     }
@@ -128,7 +132,7 @@ class InterruptedCreateClientTest {
                 }
             });
             CefSettings settings = new CefSettings();
-            settings.windowless_rendering_enabled = true;
+            settings.windowless_rendering_enabled = args[2].equals("osr");
             settings.root_cache_path = args[1];
             CefApp.getInstance(settings);
             run(args[0]);
@@ -167,8 +171,6 @@ class InterruptedCreateClientTest {
             }
             CefApp.getInstance().createClient();
             System.out.println("client created, state=" + CefApp.getState());
-            // Clear the interrupted status, because dispose() has to wait below.
-            System.out.println("interrupted=" + Thread.interrupted());
             CefApp.getInstance().dispose();
             terminated_.await();
             finish("terminated");
