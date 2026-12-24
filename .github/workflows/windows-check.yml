@@ -1,0 +1,124 @@
+# Fork only, never for upstream. Runs fixes that change the start, the shutdown or the creation
+# of a browser on Windows. Each job builds and tests one branch.
+name: Windows check
+
+on:
+  push:
+    branches: ['ci/windows-check*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.name }} ${{ matrix.config }}
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: base, ref: audit/116-start-deadlock, prod: origin/master, config: Release, runs: 1, suite: "no", classes: CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest InterruptedCreateClientTest CefAppDisposeWhileClosingTest}
+          - {name: '305', ref: audit/305-shutdown-before-context, config: Release, runs: 3, suite: "yes", classes: CefAppDisposeAfterFailedStartTest}
+          - {name: '116', ref: audit/116-start-deadlock, config: Release, runs: 3, suite: "yes", classes: CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest InterruptedCreateClientTest CefAppDisposeWhileClosingTest}
+          - {name: '116', ref: audit/116-start-deadlock, config: Debug, runs: 1, suite: "yes", classes: CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest InterruptedCreateClientTest CefAppDisposeWhileClosingTest}
+          - {name: '122', ref: audit/122-dispose-pending-browser, config: Release, runs: 3, suite: "yes", classes: CefClientDisposePendingBrowserTest}
+          - {name: '257', ref: audit/257-cef-thread, config: Release, runs: 3, suite: "yes", classes: CefAppDisposeAfterFailedStartTest CefAppShutdownThreadTest}
+          - {name: '257', ref: audit/257-cef-thread, config: Debug, runs: 1, suite: "yes", classes: CefAppDisposeAfterFailedStartTest CefAppShutdownThreadTest}
+          - {name: 257-and-116, ref: ci/257-with-116, config: Release, runs: 3, suite: "yes", classes: CefAppDisposeAfterFailedStartTest CefAppShutdownThreadTest CefAppStartDeadlockTest InterruptedCreateClientTest CefAppDisposeWhileClosingTest}
+    env:
+      CONFIG: ${{ matrix.config }}
+      LIB: jcef_build\native\${{ matrix.config }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          path: ci-files
+      - name: Take the production code from another branch
+        if: matrix.prod
+        run: git checkout ${{ matrix.prod }} -- java/org native && git status --short
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Read CEF_VERSION
+        id: cef
+        run: echo "version=$(sed -n 's/.*set(CEF_VERSION "\([^"]*\)").*/\1/p' CMakeLists.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: third_party/cef
+          key: cef-${{ steps.cef.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Build
+        run: |
+          python -m pip install six
+          export PYTHON_EXECUTABLE="$(python -c 'import sys; print(sys.executable)')"
+          mkdir -p jcef_build && cd jcef_build
+          cmake -G "Visual Studio 17 2022" -A x64 ..
+          cmake --build . --config $CONFIG
+      - name: Compile Java
+        working-directory: tools
+        shell: cmd
+        run: compile.bat win64
+      - name: Compile the probe
+        run: |
+          cp='out\win64'; for j in third_party/jogamp/jar/*.jar; do cp="$j;$cp"; done
+          echo "TEST_CP=$cp" >> "$GITHUB_ENV"
+          javac -cp "$cp" -d 'out\win64' ci-files/ci/WindowsProbe.java
+      - name: Test classes
+        run: |
+          mkdir -p logs; failed=0
+          for c in ${{ matrix.classes }}; do
+            for i in $(seq ${{ matrix.runs }}); do
+              timeout 900 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" \
+                -jar third_party/junit/junit-platform-console-standalone-*.jar -cp "$TEST_CP" \
+                --details=tree --disable-banner --select-class=tests.junittests.$c > logs/$c-$i.log 2>&1 \
+                && r=ok || { r="FAILED ($?)"; failed=$((failed+1)); }
+              echo "CHECK $c run $i: $r $(grep -aoE '[0-9]+ tests (successful|failed)' logs/$c-$i.log | tr '\n' ' ')"
+              grep -aE '\[X\]' logs/$c-$i.log | cut -c1-220 || true
+            done
+          done
+          [ $failed = 0 ]
+      - name: Probe, 40 quick starts on one processor core
+        if: always()
+        run: |
+          cat > one.cmd <<'X'
+          start "" /b /wait /affinity 1 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path=%LIB% -cp "%TEST_CP%" WindowsProbe quick
+          exit %ERRORLEVEL%
+          X
+          failed=0
+          for i in $(seq 40); do
+            timeout 150 cmd //c one.cmd > logs/quick-$i.log 2>&1 && grep -aq "PROBE OK" logs/quick-$i.log \
+              || { echo "CHECK quick $i failed"; tail -5 logs/quick-$i.log | cut -c1-200; failed=$((failed+1)); }
+          done
+          echo "CHECK quick: $failed of 40 failed"; [ $failed = 0 ]
+      - name: Probe, 10 windows
+        if: always()
+        run: |
+          failed=0
+          for i in $(seq 10); do
+            timeout 150 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" -cp "$TEST_CP" \
+              WindowsProbe window > logs/window-$i.log 2>&1 && grep -aq "PROBE OK" logs/window-$i.log \
+              || { echo "CHECK window $i failed"; tail -5 logs/window-$i.log | cut -c1-200; failed=$((failed+1)); }
+          done
+          echo "CHECK window: $failed of 10 failed"; [ $failed = 0 ]
+      - name: Full suite
+        if: always() && matrix.suite == 'yes'
+        working-directory: tools
+        shell: cmd
+        run: run_tests.bat win64 %CONFIG%
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-${{ matrix.name }}-${{ matrix.config }}
+          path: |
+            logs/
+            hs_err*.log
