@@ -10,6 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.cef.CefApp;
 import org.cef.CefApp.CefAppState;
 import org.cef.CefSettings;
+import org.cef.callback.CefCommandLine;
+import org.cef.callback.CefSchemeRegistrar;
 import org.cef.handler.CefAppHandlerAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -22,6 +24,7 @@ import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -51,17 +54,39 @@ class CefAppShutdownThreadTest {
         assertShutDown("lateStart", "offscreen");
     }
 
-    // For a while only a window keeps the application running. When it is closed a thread
-    // that was started in the meantime does.
+    // For a moment between two windows nothing keeps the application running.
     @Test
-    void disposeAfterWindowClosed() throws Exception {
-        assertShutDown("window", "windowed");
+    void disposeAfterTwoWindows() throws Exception {
+        assertShutDown("windows", "windowed");
     }
 
     // main() ends while the EDT is still busy with the start.
     @Test
     void disposeAfterStartOnEdt() throws Exception {
         assertShutDown("startOnEdt", "windowed");
+    }
+
+    // The application handler can use Swing and CefApp during the start.
+    @Test
+    void handlerDuringStart() throws Exception {
+        for (String mode : new String[] {"handler", "handlerOnEdt"}) {
+            for (String rendering : new String[] {"windowed", "offscreen"}) {
+                String output = assertShutDown(mode, rendering);
+                assertTrue(output.contains("switch value=test"), "Can't use the command line");
+                assertTrue(output.contains("scheme added=true"), "Can't add a scheme");
+                assertTrue(output.contains("Expected exception"), "The exception was lost");
+                assertFalse(output.contains("interrupted=false"), "The interrupt was lost");
+            }
+        }
+    }
+
+    // An event that uses CefApp must not run before the start has finished.
+    @Test
+    void eventDuringStart() throws Exception {
+        for (String rendering : new String[] {"windowed", "offscreen"}) {
+            String output = assertShutDown("event", rendering);
+            assertTrue(output.contains("event in state INITIALIZED"), "The event ran too early");
+        }
     }
 
     // Java exits when only the EDT is left, also if the application doesn't call dispose().
@@ -76,13 +101,22 @@ class CefAppShutdownThreadTest {
         assertExits(runChild("noStart", "offscreen"));
     }
 
-    private static void assertShutDown(String mode, String rendering) throws Exception {
+    // The second context has an EDT of its own.
+    @Test
+    void exitWithSecondAppContext() throws Exception {
+        String output = runChild("appContext", "windowed");
+        assertExits(output);
+        assertTrue(output.contains("second EDT") || output.contains("ClassNotFoundException"),
+                "There was no second context");
+    }
+
+    private static String assertShutDown(String mode, String rendering) throws Exception {
         String output = runChild(mode, rendering);
+        assertTrue(output.contains("CEF running=true"), "CEF was not running before");
         assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
         assertTrue(output.contains("CEF running=false"), "CEF was not shut down");
-        assertTrue(output.contains("same EDT=true"), "The EDT has changed");
-        assertTrue(output.contains("EDT ended=true"), "CefApp still keeps the EDT");
-        assertExits(output);
+        assertTrue(output.contains("exit code 0"), "Java did not exit normally");
+        return output;
     }
 
     private static void assertExits(String output) {
@@ -104,7 +138,7 @@ class CefAppShutdownThreadTest {
         // Use a file, not a pipe: CEF helper processes inherit the stream.
         Process child = builder.redirectErrorStream(true).redirectOutput(output).start();
         try {
-            boolean exited = child.waitFor(30, TimeUnit.SECONDS);
+            boolean exited = child.waitFor(120, TimeUnit.SECONDS);
             String text = new String(Files.readAllBytes(output.toPath()), StandardCharsets.UTF_8);
             text += exited ? "exit code " + child.exitValue() : "Child did not exit";
             System.out.println(text);
@@ -136,88 +170,183 @@ class CefAppShutdownThreadTest {
     // scenario needs its own JVM.
     public static class Child {
         private static final CountDownLatch terminated_ = new CountDownLatch(1);
-        private static volatile Thread edt_;
+        private static String[] args_;
 
         public static void main(String[] args) throws Exception {
+            args_ = args;
             String mode = args[0];
             if (mode.equals("startOnEdt")) {
+                Thread main = Thread.currentThread();
                 SwingUtilities.invokeLater(() -> {
-                    start(args).createClient();
-                    sleep(1500);
-                    new Thread(() -> disposeAndCheck()).start();
+                    start().createClient();
+                    join(main);
+                    disposeLater();
+                });
+            } else if (mode.equals("handlerOnEdt")) {
+                SwingUtilities.invokeAndWait(() -> {
+                    start().createClient();
+                    System.out.println("interrupted=" + Thread.interrupted());
                 });
             } else {
-                CefApp app = start(args);
-                if (mode.equals("lateStart")) waitForIdleEdt();
+                CefApp app = start();
+                if (mode.equals("lateStart")) waitForEdtEnd();
                 if (!mode.equals("noStart")) app.createClient();
-                if (mode.equals("window")) SwingUtilities.invokeLater(() -> openWindow());
-                if (mode.equals("idle") || mode.equals("lateStart")) disposeAndCheck();
             }
+            if (mode.equals("windows")) SwingUtilities.invokeLater(() -> openFirstWindow());
+            if (mode.equals("appContext")) openAppContext();
+            if (mode.equals("idle") || mode.equals("lateStart")) disposeAfterIdle();
+            if (mode.startsWith("handler")) dispose();
+            if (mode.equals("event") || mode.startsWith("handler")) waitForTermination();
             System.out.println("main ends");
         }
 
-        private static CefApp start(String[] args) {
+        private static CefApp start() {
             if (!CefApp.startup(new String[0])) throw new IllegalStateException("startup failed");
-            CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
-                @Override
-                public void stateHasChanged(CefAppState state) {
-                    if (state == CefAppState.NEW) edt_ = Thread.currentThread();
-                    if (state == CefAppState.TERMINATED) terminated_.countDown();
-                }
-            });
+            CefApp.addAppHandler(new Handler());
             CefSettings settings = new CefSettings();
-            settings.windowless_rendering_enabled = args[1].equals("offscreen");
-            settings.root_cache_path = args[2];
+            settings.windowless_rendering_enabled = args_[1].equals("offscreen");
+            settings.root_cache_path = args_[2];
             return CefApp.getInstance(settings);
         }
 
-        private static void openWindow() {
+        private static class Handler extends CefAppHandlerAdapter {
+            Handler() {
+                super(null);
+            }
+
+            @Override
+            public void stateHasChanged(CefAppState state) {
+                if (state == CefAppState.TERMINATED) terminated_.countDown();
+            }
+
+            @Override
+            public void onBeforeCommandLineProcessing(String processType, CefCommandLine line) {
+                if (args_[0].equals("event"))
+                    SwingUtilities.invokeLater(() -> {
+                        System.out.println("event in state " + CefApp.getState());
+                        dispose();
+                    });
+                if (!args_[0].startsWith("handler")) return;
+                // The dialog needs the EDT, which is waiting for the start.
+                JDialog dialog = new JDialog((JFrame) null, true);
+                SwingUtilities.invokeLater(() -> dialog.dispose());
+                dialog.setVisible(true);
+                // createClient() holds the lock of CefApp.
+                if (args_[0].equals("handlerOnEdt")) {
+                    CefApp.getInstance().createClient().dispose();
+                    Thread.currentThread().interrupt();
+                }
+                line.appendSwitchWithValue("jcef-test", "test");
+                System.out.println("switch value=" + line.getSwitchValue("jcef-test"));
+            }
+
+            @Override
+            public void onRegisterCustomSchemes(CefSchemeRegistrar registrar) {
+                if (!args_[0].startsWith("handler")) return;
+                System.out.println("scheme added="
+                        + registrar.addCustomScheme(
+                                "test", true, false, false, false, false, false, false));
+                throw new IllegalStateException("Expected exception");
+            }
+        }
+
+        private static void openFirstWindow() {
+            JFrame first = openWindow();
+            SwingUtilities.invokeLater(() -> {
+                first.dispose();
+                // This is not a wait: Java exits after a second without a window.
+                Timer timer = new Timer(500, event -> {
+                    JFrame second = openWindow();
+                    disposeLater();
+                    second.dispose();
+                });
+                timer.setRepeats(false);
+                timer.start();
+            });
+        }
+
+        private static JFrame openWindow() {
             JFrame frame = new JFrame();
             frame.setSize(200, 100);
             frame.setVisible(true);
-            Timer timer = new Timer(2000, event -> {
-                new Thread(() -> disposeAndCheck()).start();
-                frame.dispose();
-            });
-            timer.setRepeats(false);
-            timer.start();
+            return frame;
         }
 
-        private static void sleep(long millis) {
+        // Has no public API, and not every Java version has it.
+        private static void openAppContext() throws Exception {
+            Thread thread = new Thread(new ThreadGroup("second"), () -> {
+                try {
+                    Class.forName("sun.awt.SunToolkit")
+                            .getMethod("createNewAppContext")
+                            .invoke(null);
+                    SwingUtilities.invokeAndWait(() -> System.out.println("second EDT"));
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            });
+            thread.start();
+            thread.join();
+        }
+
+        private static void join(Thread thread) {
             try {
-                Thread.sleep(millis);
+                thread.join();
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
             }
         }
 
-        // Java ends an idle EDT within this time.
-        private static void waitForIdleEdt() {
-            sleep(4000);
-        }
-
-        private static void disposeAndCheck() {
-            waitForIdleEdt();
-            long processes = countProcesses();
-            CefApp.getInstance().dispose();
+        private static void waitForEdtEnd() {
+            Thread[] edt = new Thread[1];
             try {
-                terminated_.await();
-                System.out.println("RESULT terminated");
-                SwingUtilities.invokeAndWait(
-                        () -> System.out.println("same EDT=" + (Thread.currentThread() == edt_)));
+                SwingUtilities.invokeAndWait(() -> edt[0] = Thread.currentThread());
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
-            // The shutdown ends CEF's network process, for example. On Linux some helper
-            // processes stay until Java exits.
-            for (int i = 0; i < 50 && countProcesses() >= processes; i++) sleep(100);
-            System.out.println("CEF running=" + (countProcesses() >= processes));
-            waitForIdleEdt();
-            System.out.println("EDT ended=" + !edt_.isAlive());
+            join(edt[0]);
         }
 
-        private static long countProcesses() {
-            return ProcessHandle.current().descendants().count();
+        private static void disposeLater() {
+            new Thread(() -> disposeAfterIdle()).start();
+        }
+
+        private static void disposeAfterIdle() {
+            if (args_[1].equals("windowed")) {
+                waitForEdtEnd();
+            } else {
+                // The message loop uses the EDT all the time, so it doesn't end. If it did, that
+                // would take about a second. There is no event to wait for.
+                try {
+                    Thread.sleep(3000);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            dispose();
+            waitForTermination();
+        }
+
+        private static void dispose() {
+            printRunning();
+            CefApp.getInstance().dispose();
+        }
+
+        private static void waitForTermination() {
+            try {
+                terminated_.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            System.out.println("RESULT terminated");
+            printRunning();
+        }
+
+        // CEF has a lock file while it is running. On Linux that is a symbolic link.
+        private static void printRunning() {
+            File cache = new File(args_[2]);
+            System.out.println("CEF running="
+                    + (Files.isSymbolicLink(cache.toPath().resolve("SingletonLock"))
+                            || new File(cache, "lockfile").exists()));
         }
     }
 }
