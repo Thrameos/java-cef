@@ -4,6 +4,7 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
@@ -15,6 +16,9 @@ import org.cef.handler.CefAppHandlerAdapter;
 import org.cef.network.CefRequest;
 import org.cef.network.CefURLRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.function.Executable;
 
 import java.io.File;
 import java.lang.management.ManagementFactory;
@@ -29,50 +33,74 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 // A CefURLRequest that outlives CefApp must not block its caller.
+@DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class CefURLRequestAfterShutdownTest {
     @Test
-    void cancelAfterShutdown() throws Exception {
-        assertReturns("cancel");
+    void cancelAfterShutdown() {
+        assertReturns("cancel", "canceled");
     }
 
     @Test
-    void getRequestStatusAfterShutdown() throws Exception {
-        assertReturns("status");
+    void getRequestStatusAfterShutdown() {
+        assertReturns("status", "status=UR_UNKNOWN");
     }
 
     @Test
-    void getRequestErrorAfterShutdown() throws Exception {
-        assertReturns("error");
+    void getRequestErrorAfterShutdown() {
+        assertReturns("error", "error=ERR_FAILED");
     }
 
     @Test
-    void getResponseAfterShutdown() throws Exception {
-        assertReturns("response");
+    void getResponseAfterShutdown() {
+        assertReturns("response", "response=null");
+    }
+
+    @Test
+    void createAfterShutdown() {
+        assertReturns("create", "created=null");
+    }
+
+    // CEF accepts tasks for a moment after it has stopped running them.
+    @Test
+    void callsDuringShutdown() {
+        assertReturns("during", "last status=UR_UNKNOWN");
     }
 
     // Control: the same calls while CefApp is running.
     @Test
-    void callsBeforeShutdown() throws Exception {
-        assertReturns("running");
+    void callsBeforeShutdown() {
+        assertReturns("running", "status=UR_FAILED", "error=ERR_UNSAFE_PORT", "response=present",
+                "canceled");
     }
 
-    private static void assertReturns(String mode) throws Exception {
-        assertTrue(runChild(mode).contains("RESULT returned"), "The call did not return");
+    // CEF has its own UI thread with windowed rendering, and uses the EDT otherwise.
+    private static void assertReturns(String mode, String... expected) {
+        Executable offscreen = () -> assertReturnsWith("offscreen", mode, expected);
+        Executable windowed = () -> assertReturnsWith("windowed", mode, expected);
+        assertAll(offscreen, windowed);
+    }
+
+    private static void assertReturnsWith(String rendering, String mode, String... expected)
+            throws Exception {
+        String output = runChild(mode, rendering);
+        assertTrue(output.contains("RESULT returned"), rendering + ": the call did not return");
+        for (String text : expected)
+            assertTrue(output.contains(text), rendering + ": expected " + text);
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
-    private static String runChild(String mode) throws Exception {
+    private static String runChild(String mode, String rendering) throws Exception {
         Path dir = Files.createTempDirectory("jcef");
         try {
-            return runChild(dir, mode);
+            return runChild(dir, mode, rendering);
         } finally {
             delete(dir);
         }
     }
 
-    private static String runChild(Path dir, String mode) throws Exception {
+    private static String runChild(Path dir, String mode, String rendering) throws Exception {
         File output = dir.resolve("output.txt").toFile();
-        Process child = startChild(dir, mode, output);
+        Process child = startChild(dir, mode, rendering, output);
         try {
             if (!child.waitFor(60, TimeUnit.SECONDS))
                 System.out.println("Child did not exit");
@@ -103,13 +131,15 @@ class CefURLRequestAfterShutdownTest {
         return file.delete();
     }
 
-    private static Process startChild(Path dir, String mode, File output) throws Exception {
+    private static Process startChild(Path dir, String mode, String rendering, File output)
+            throws Exception {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
+                "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class),
-                Child.class.getName(), mode, dir.resolve("cache").toString());
+                Child.class.getName(), mode, rendering, dir.resolve("cache").toString());
         // Use a file, not a pipe: CEF helper processes inherit the stream.
         return builder.redirectErrorStream(true).redirectOutput(output).start();
     }
@@ -140,8 +170,8 @@ class CefURLRequestAfterShutdownTest {
                 }
             });
             CefSettings settings = new CefSettings();
-            settings.windowless_rendering_enabled = true;
-            settings.root_cache_path = args[1];
+            settings.windowless_rendering_enabled = args[1].equals("offscreen");
+            settings.root_cache_path = args[2];
             CefApp app = CefApp.getInstance(settings);
             app.createClient();
             CountDownLatch completed = new CountDownLatch(1);
@@ -150,17 +180,44 @@ class CefURLRequestAfterShutdownTest {
             request.setURL("http://127.0.0.1:1/");
             CefURLRequest urlRequest = CefURLRequest.create(request, new Client(completed));
             completed.await();
+            // The results of these calls must not be returned again after the shutdown.
+            urlRequest.getRequestStatus();
+            urlRequest.getRequestError();
+            urlRequest.getResponse();
             boolean running = mode.equals("running");
-            if (!running) {
+            if (mode.equals("during")) {
+                CountDownLatch calling = new CountDownLatch(1);
+                Thread caller = new Thread(() -> {
+                    while (CefApp.getState() != CefAppState.TERMINATED) {
+                        urlRequest.getRequestStatus();
+                        calling.countDown();
+                    }
+                    System.out.println("last status=" + urlRequest.getRequestStatus());
+                }, "caller");
+                caller.start();
+                calling.await();
+                app.dispose();
+                caller.join();
+            } else if (!running) {
                 app.dispose();
                 terminated_.await();
             }
             System.out.println("calling, state=" + CefApp.getState());
             System.out.flush();
-            if (running || mode.equals("cancel")) urlRequest.cancel();
-            if (running || mode.equals("status")) urlRequest.getRequestStatus();
-            if (running || mode.equals("error")) urlRequest.getRequestError();
-            if (running || mode.equals("response")) urlRequest.getResponse();
+            if (running || mode.equals("status"))
+                System.out.println("status=" + urlRequest.getRequestStatus());
+            if (running || mode.equals("error"))
+                System.out.println("error=" + urlRequest.getRequestError());
+            if (running || mode.equals("response"))
+                System.out.println(
+                        "response=" + (urlRequest.getResponse() == null ? "null" : "present"));
+            if (running || mode.equals("cancel")) {
+                urlRequest.cancel();
+                System.out.println("canceled");
+            }
+            if (mode.equals("create"))
+                System.out.println(
+                        "created=" + CefURLRequest.create(request, new Client(completed)));
             finish("returned");
         }
 
