@@ -5,6 +5,7 @@
 #include "CefURLRequest_N.h"
 
 #include "include/base/cef_callback.h"
+#include "include/base/cef_callback_helpers.h"
 #include "include/cef_request.h"
 #include "include/cef_task.h"
 #include "include/cef_urlrequest.h"
@@ -16,15 +17,12 @@
 #include "url_request_client.h"
 
 namespace {
-class URLRequest : public CefTask {
+class URLRequest : public CefBaseRefCounted {
  public:
   URLRequest(CefThreadId threadId,
              CefRefPtr<CefRequest> request,
              CefRefPtr<URLRequestClient> client)
-      : threadId_(threadId),
-        request_(request),
-        client_(client),
-        waitCond_(&lock_) {}
+      : threadId_(threadId), request_(request), client_(client) {}
 
   ~URLRequest() override {
     // CEF requires the request to be released on the thread that created it.
@@ -43,22 +41,19 @@ class URLRequest : public CefTask {
   CefURLRequest::Status GetRequestStatus() {
     if (!urlRequest_)
       return UR_UNKNOWN;
-    Dispatch(REQ_STATUS);
-    return status_;
+    return Dispatch(REQ_STATUS) ? status_ : UR_UNKNOWN;
   }
 
   CefURLRequest::ErrorCode GetRequestError() {
     if (!urlRequest_)
       return ERR_FAILED;
-    Dispatch(REQ_ERROR);
-    return error_;
+    return Dispatch(REQ_ERROR) ? error_ : ERR_FAILED;
   }
 
   CefRefPtr<CefResponse> GetResponse() {
     if (!urlRequest_)
       return nullptr;
-    Dispatch(REQ_RESPONSE);
-    return response_;
+    return Dispatch(REQ_RESPONSE) ? response_ : nullptr;
   }
 
   void Cancel() {
@@ -76,14 +71,24 @@ class URLRequest : public CefTask {
     REQ_CANCEL,
   };
 
+  // A caller that waits for its task.
+  struct Waiter {
+    CriticalLock lock;
+    CriticalWait waitCond{&lock};
+    bool executed = false;
+    bool done = false;
+
+    void Done() {
+      lock.Lock();
+      done = true;
+      waitCond.WakeUp();
+      lock.Unlock();
+    }
+  };
+
   CefThreadId threadId_;
   CefRefPtr<CefRequest> request_;
   CefRefPtr<URLRequestClient> client_;
-
-  // sync method calls
-  CriticalLock lock_;
-  CriticalWait waitCond_;
-  URLRequestMode mode_;
 
   // result values
   CefRefPtr<CefURLRequest> urlRequest_;
@@ -91,28 +96,36 @@ class URLRequest : public CefTask {
   CefURLRequest::ErrorCode error_;
   CefRefPtr<CefResponse> response_;
 
-  void Dispatch(URLRequestMode mode) {
+  // Returns false if CEF shuts down and doesn't execute the request.
+  bool Dispatch(URLRequestMode mode) {
     if (CefCurrentlyOn(threadId_)) {
-      // Don't take |lock_| here. Cancel() calls OnRequestComplete()
-      // synchronously, and the client may call back into this object.
-      Run(mode);
-    } else {
-      lock_.Lock();
-      mode_ = mode;
-      CefPostTask(threadId_, this);
-      waitCond_.Wait();
-      lock_.Unlock();
+      Execute(mode);
+      return true;
     }
+
+    Waiter waiter;
+    // Don't hold the lock here. A task that CEF rejects, or drops during
+    // shutdown, is deleted without being executed. That runs Done() as well.
+    CefPostTask(threadId_,
+                base::BindOnce(&URLRequest::ExecuteFor, base::Unretained(this),
+                               mode, base::Unretained(&waiter),
+                               base::ScopedClosureRunner(base::BindOnce(
+                                   &Waiter::Done, base::Unretained(&waiter)))));
+    waiter.lock.Lock();
+    while (!waiter.done)
+      waiter.waitCond.Wait();
+    waiter.lock.Unlock();
+    return waiter.executed;
   }
 
-  virtual void Execute() override {
-    lock_.Lock();
-    Run(mode_);
-    waitCond_.WakeUp();
-    lock_.Unlock();
+  void ExecuteFor(URLRequestMode mode,
+                  Waiter* waiter,
+                  base::ScopedClosureRunner done) {
+    Execute(mode);
+    waiter->executed = true;
   }
 
-  void Run(URLRequestMode mode) {
+  void Execute(URLRequestMode mode) {
     switch (mode) {
       case REQ_CREATE:
         // TODO(JCEF): Add the ability to specify a CefRequestContext.
