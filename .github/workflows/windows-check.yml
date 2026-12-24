@@ -75,8 +75,16 @@ jobs:
           curl -sSfL -o $f https://github.com/pal1000/mesa-dist-win/releases/download/26.2.8/$f
           echo "e4d6da116961fc5ab94c0b94ec3717a2f1c6fb93571d39f7544a20bb56c13c53  $f" | sha256sum -c -
           mkdir mesa && 7z x -y -omesa $f > /dev/null && ls mesa/x64
-          cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll "$(cygpath -u "$JAVA_HOME")/bin/"
+          cp mesa/x64/libgallium_wgl.dll /c/Windows/System32/mesadrv.dll
+          k='HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL'
+          export MSYS_NO_PATHCONV=1
+          reg add "$k" /v DLL /t REG_SZ /d mesadrv.dll /f
+          for v in "DriverVersion 1" "Flags 1" "Version 2"; do set -- $v; reg add "$k" /v $1 /t REG_DWORD /d $2 /f; done
+          unset MSYS_NO_PATHCONV
           echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          export GALLIUM_DRIVER=llvmpipe
+          timeout 60 java -cp "$TEST_CP" com.jogamp.opengl.awt.GLCanvas > gl.txt 2>&1 || true
+          grep -iE "GL_RENDERER|GL_VERSION|Exception" gl.txt | head; grep -qi llvmpipe gl.txt
       - name: Test classes
         run: |
           mkdir -p logs; failed=0
