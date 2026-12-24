@@ -18,11 +18,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-624", ref: "audit/128-urlrequest-after-shutdown", prod: "", config: Release, runs: 4, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
-          - {name: "fix-624", ref: "audit/128-urlrequest-after-shutdown", prod: "", config: Debug, runs: 3, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
-          - {name: "fix-625", ref: "audit/269-second-close", prod: "", config: Release, runs: 3, suite: "no", classes: "WindowedDisposeAfterCloseTest"}
-          - {name: "pr-595", ref: "upstream/cookie-manager-results", prod: "", config: Release, runs: 1, suite: "no", classes: "CefCookieManagerTest"}
-          - {name: "pr-595", ref: "upstream/cookie-manager-results", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefCookieManagerTest"}
+          - {name: "fix-595", ref: "ci/595-edt", prod: "", config: Release, runs: 4, suite: "no", classes: "CefCookieManagerTest"}
+          - {name: "fix-595", ref: "ci/595-edt", prod: "", config: Debug, runs: 2, suite: "no", classes: "CefCookieManagerTest"}
+          - {name: "pr-626", ref: "upstream/shutdown-after-context-init", prod: "", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
+          - {name: "fix-160", ref: "audit/160-print-dialog-callback", prod: "", config: Release, runs: 2, suite: "no", classes: "PrintDialogCallbackTest"}
+          - {name: "fix-164", ref: "audit/164-print-settings-reuse", prod: "", config: Release, runs: 2, suite: "no", classes: "PrintSettingsReuseTest"}
+          - {name: "fix-124", ref: "audit/124-paint-event-lifetime", prod: "", config: Release, runs: 2, suite: "no", classes: "CefPaintEventLifetimeTest"}
+          - {name: "fix-122", ref: "audit/122-dispose-pending-browser", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
