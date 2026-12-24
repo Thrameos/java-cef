@@ -138,6 +138,8 @@ public class CefApp extends CefAppHandlerAdapter {
     private static CefAppState state_ = CefAppState.NONE;
     private Timer workTimer_ = null;
     private boolean shutdownStarted_ = false; // Accessed only on the EDT.
+    private boolean shutdownPending_ = false; // Accessed only on the EDT.
+    private boolean initializing_ = false; // CEF is starting. Accessed only on the EDT.
     private boolean initialized_ = false; // CEF did start. Accessed only on the EDT.
     private HashSet<CefClient> clients_ = new HashSet<CefClient>();
     private CefSettings settings_ = null;
@@ -440,7 +442,13 @@ public class CefApp extends CefAppHandlerAdapter {
                         }
                     }
 
-                    initialized_ = N_Initialize(appHandler_, settings);
+                    initializing_ = true;
+                    try {
+                        initialized_ = N_Initialize(appHandler_, settings);
+                    } finally {
+                        initializing_ = false;
+                        if (shutdownPending_) shutdown();
+                    }
                     if (initialized_) {
                         setState(CefAppState.INITIALIZED);
                     } else {
@@ -485,6 +493,12 @@ public class CefApp extends CefAppHandlerAdapter {
             @Override
             public void run() {
                 if (shutdownStarted_) return;
+                if (initializing_) {
+                    // An application handler runs a nested event loop during initialization.
+                    // The end of initialization calls shutdown() again.
+                    shutdownPending_ = true;
+                    return;
+                }
                 shutdownStarted_ = true;
                 stopMessageLoopTimer();
 
@@ -537,7 +551,7 @@ public class CefApp extends CefAppHandlerAdapter {
             public void run() {
                 if (shutdownStarted_ || getState() == CefAppState.TERMINATED) return;
                 // CEF failed to initialize, but had asked for this call before that.
-                if (!initialized_ && getState() != CefAppState.INITIALIZING) return;
+                if (!initialized_ && !initializing_) return;
 
                 // The maximum number of milliseconds we're willing to wait between
                 // calls to DoMessageLoopWork().

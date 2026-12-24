@@ -29,6 +29,8 @@ import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import javax.swing.SwingUtilities;
+
 // CefApp.dispose() must reach TERMINATED also when CEF failed to initialize.
 @DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class CefAppDisposeAfterFailedStartTest {
@@ -70,6 +72,16 @@ class CefAppDisposeAfterFailedStartTest {
         String output = runChild("nested");
         assertTrue(output.contains("flushed, state=INITIALIZING"),
                 "CEF did not work during initialization");
+        assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
+    }
+
+    // dispose() in such a nested event loop has to wait for the end of initialization, and
+    // CEF has to work until then.
+    @Test
+    void disposeInNestedEventLoopDuringStart() throws Exception {
+        String output = runChild("nestedDispose");
+        assertTrue(output.contains("flushed, state=SHUTTING_DOWN"),
+                "CEF did not work until the end of initialization");
         assertTrue(output.contains("RESULT terminated"), "CefApp did not terminate");
     }
 
@@ -142,6 +154,9 @@ class CefAppDisposeAfterFailedStartTest {
             startWatchdog();
             if (!CefApp.startup(new String[0])) throw new IllegalStateException("startup failed");
             CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
+                private final SecondaryLoop loop_ =
+                        Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+
                 @Override
                 public void stateHasChanged(CefAppState state) {
                     if (state == CefAppState.TERMINATED) terminated_.countDown();
@@ -149,20 +164,42 @@ class CefAppDisposeAfterFailedStartTest {
 
                 @Override
                 public void onContextInitialized() {
-                    if (!mode.equals("nested")) return;
-                    SecondaryLoop loop =
-                            Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+                    if (mode.equals("nestedDispose")) {
+                        SwingUtilities.invokeLater(() -> {
+                            CefApp.getInstance().dispose();
+                            // Runs after the shutdown that dispose() has queued.
+                            SwingUtilities.invokeLater(() -> flushStore());
+                        });
+                        loop_.enter();
+                    } else if (mode.equals("nested")) {
+                        flushStore();
+                        loop_.enter();
+                    }
+                }
+
+                private void flushStore() {
                     CefCookieManager.getGlobalManager().flushStore(() -> {
                         System.out.println("flushed, state=" + CefApp.getState());
-                        loop.exit();
+                        loop_.exit();
                     });
-                    loop.enter();
                 }
             });
             CefSettings settings = new CefSettings();
             settings.windowless_rendering_enabled = true;
             settings.root_cache_path = args[1];
             CefApp app = CefApp.getInstance(settings);
+            if (mode.equals("nestedDispose")) {
+                // Start on the EDT, so that no other thread holds a lock that dispose() needs.
+                SwingUtilities.invokeAndWait(() -> {
+                    try {
+                        app.createClient();
+                    } catch (IllegalStateException e) {
+                        System.out.println("createClient threw " + e);
+                    }
+                });
+                terminated_.await();
+                finish("terminated");
+            }
             try {
                 app.createClient();
             } catch (IllegalStateException e) {
