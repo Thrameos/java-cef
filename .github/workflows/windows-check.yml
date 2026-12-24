@@ -18,13 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-595", ref: "ci/595-edt", prod: "", config: Release, runs: 4, suite: "no", classes: "CefCookieManagerTest"}
-          - {name: "fix-595", ref: "ci/595-edt", prod: "", config: Debug, runs: 2, suite: "no", classes: "CefCookieManagerTest"}
-          - {name: "pr-626", ref: "upstream/shutdown-after-context-init", prod: "", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
-          - {name: "fix-160", ref: "audit/160-print-dialog-callback", prod: "", config: Release, runs: 2, suite: "no", classes: "PrintDialogCallbackTest"}
-          - {name: "fix-164", ref: "audit/164-print-settings-reuse", prod: "", config: Release, runs: 2, suite: "no", classes: "PrintSettingsReuseTest"}
           - {name: "fix-124", ref: "audit/124-paint-event-lifetime", prod: "", config: Release, runs: 2, suite: "no", classes: "CefPaintEventLifetimeTest"}
-          - {name: "fix-122", ref: "audit/122-dispose-pending-browser", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
+          - {name: "fix-124", ref: "audit/124-paint-event-lifetime", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefPaintEventLifetimeTest"}
+          - {name: "base-124", ref: "audit/124-paint-event-lifetime", prod: "origin/master", config: Release, runs: 2, suite: "no", classes: "CefPaintEventLifetimeTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
@@ -72,6 +68,15 @@ jobs:
           cp='out\win64'; for j in third_party/jogamp/jar/*.jar; do cp="$j;$cp"; done
           echo "TEST_CP=$cp" >> "$GITHUB_ENV"
           javac -cp "$(ls third_party/junit/junit-platform-console-standalone-*.jar)" -d 'out\win64' ci-files/ci/StackLauncher.java
+      - name: Software OpenGL
+        # The runner has no OpenGL driver, and the off-screen browser component needs one.
+        run: |
+          f=mesa3d-26.2.8-release-msvc.7z
+          curl -sSfL -o $f https://github.com/pal1000/mesa-dist-win/releases/download/26.2.8/$f
+          echo "e4d6da116961fc5ab94c0b94ec3717a2f1c6fb93571d39f7544a20bb56c13c53  $f" | sha256sum -c -
+          mkdir mesa && 7z x -y -omesa $f > /dev/null && ls mesa/x64
+          cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll "$(cygpath -u "$JAVA_HOME")/bin/"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
       - name: Test classes
         run: |
           mkdir -p logs; failed=0
@@ -79,7 +84,7 @@ jobs:
           for c in ${{ matrix.classes }}; do
             for i in $(seq ${{ matrix.runs }}); do
               stacks $c-$i & S=$!
-              timeout 200 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" \
+              timeout 720 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" \
                 -cp "$TEST_CP;$(ls third_party/junit/junit-platform-console-standalone-*.jar)" StackLauncher \
                 --details=tree --disable-banner --select-class=tests.junittests.$c > logs/$c-$i.log 2>&1 \
                 && r=ok || { r="FAILED ($?)"; failed=$((failed+1)); }
