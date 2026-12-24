@@ -135,7 +135,9 @@ public class CefApp extends CefAppHandlerAdapter {
      */
     private static CefApp self = null;
     private static CefAppHandler appHandler_ = null;
-    private static CefAppState state_ = CefAppState.NONE;
+    private static final Object stateLock_ = new Object();
+    private static CefAppState state_ = CefAppState.NONE; // Guarded by |stateLock_|.
+    private final Object startLock_ = new Object(); // See startLock().
     private Timer workTimer_ = null;
     private boolean shutdownStarted_ = false; // Accessed only on the EDT.
     private boolean initializing_ = false; // CEF is starting. Accessed only on the EDT.
@@ -170,20 +172,16 @@ public class CefApp extends CefAppHandlerAdapter {
             appHandler_ = this;
         }
 
-        // Execute on the AWT event dispatching thread.
+        // Don't wait for the AWT event dispatching thread (EDT) here. It may be waiting for
+        // the lock that getInstance() holds.
         try {
-            Runnable r = new Runnable() {
-                @Override
-                public void run() {
-                    // Perform native pre-initialization.
-                    if (!N_PreInitialize())
-                        throw new IllegalStateException("Failed to pre-initialize native code");
-                }
-            };
-            if (SwingUtilities.isEventDispatchThread())
-                r.run();
-            else
-                SwingUtilities.invokeAndWait(r);
+            // Perform native pre-initialization.
+            if (!N_PreInitialize())
+                throw new IllegalStateException("Failed to pre-initialize native code");
+            // An earlier interrupt ends here, so that it doesn't end the wait in the
+            // createClient() call that usually comes next.
+            if (!SwingUtilities.isEventDispatchThread() && Thread.interrupted())
+                throw new InterruptedException();
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -261,13 +259,16 @@ public class CefApp extends CefAppHandlerAdapter {
      * @return current state.
      */
     public final static CefAppState getState() {
-        synchronized (state_) {
+        synchronized (stateLock_) {
             return state_;
         }
     }
 
     private static final void setState(final CefAppState state) {
-        synchronized (state_) {
+        synchronized (stateLock_) {
+            // If dispose() was called during initialization, the end of initialization must
+            // not undo that.
+            if (state.compareTo(state_) < 0) return;
             state_ = state;
         }
         // Execute on the AWT event dispatching thread.
@@ -280,13 +281,42 @@ public class CefApp extends CefAppHandlerAdapter {
     }
 
     /**
+     * Returns the lock for a whole createClient() or dispose() call. The thread that starts
+     * CEF holds it while it waits for the EDT, so the EDT must not wait for it. The EDT uses
+     * the lock of this object instead, which nobody holds while waiting for the EDT.
+     */
+    private Object startLock() {
+        return SwingUtilities.isEventDispatchThread() ? this : startLock_;
+    }
+
+    /**
      * To shutdown the system, it's important to call the dispose
      * method. Calling this method closes all client instances with
      * and all browser instances each client owns. After that the
      * message loop is terminated and CEF is shutdown. CefApp also ends in
      * state TERMINATED if CEF failed to initialize.
      */
-    public synchronized final void dispose() {
+    public final void dispose() {
+        HashSet<CefClient> clients;
+        synchronized (startLock()) {
+            clients = startShutdown();
+        }
+        // Never call a client while holding the CefApp lock: a closing client holds its
+        // own lock when it calls clientWasDisposed(). A client that finishes before its
+        // turn here ignores the call.
+        for (CefClient c : clients) {
+            c.dispose();
+        }
+    }
+
+    /**
+     * Enter the shutdown state.
+     * @return the clients that the caller has to dispose. Empty if there are none, or if
+     *         there is nothing to shut down.
+     */
+    private synchronized HashSet<CefClient> startShutdown() {
+        // Use a copy of the HashSet to avoid iterating during modification.
+        HashSet<CefClient> clients = new HashSet<CefClient>();
         switch (getState()) {
             case NEW:
                 // Nothing to do inspite of invalidating the state
@@ -302,12 +332,8 @@ public class CefApp extends CefAppHandlerAdapter {
                     shutdown();
                 } else {
                     // shutdown() will be called from clientWasDisposed() when the last
-                    // client is gone.
-                    // Use a copy of the HashSet to avoid iterating during modification.
-                    HashSet<CefClient> clients = new HashSet<CefClient>(clients_);
-                    for (CefClient c : clients) {
-                        c.dispose();
-                    }
+                    // client is gone. No client can be added in this state.
+                    clients.addAll(clients_);
                 }
                 break;
 
@@ -318,6 +344,7 @@ public class CefApp extends CefAppHandlerAdapter {
                 // or was never created (shouldn't be possible)
                 break;
         }
+        return clients;
     }
 
     /**
@@ -326,22 +353,36 @@ public class CefApp extends CefAppHandlerAdapter {
      * instances
      * @return a new client instance
      */
-    public synchronized CefClient createClient() {
-        switch (getState()) {
-            case NEW:
-                String libraryPath = getJcefLibPath();
-                setState(CefAppState.INITIALIZING);
-                initialize(libraryPath);
-                // FALL THRU
+    public CefClient createClient() {
+        synchronized (startLock()) {
+            String libraryPath = null;
+            CefClient client;
+            synchronized (this) {
+                switch (getState()) {
+                    case NEW:
+                        libraryPath = getJcefLibPath();
+                        setState(CefAppState.INITIALIZING);
+                        break;
 
-            case INITIALIZING:
-            case INITIALIZED:
-                CefClient client = new CefClient();
+                    case INITIALIZING:
+                        // Another thread may be waiting for the EDT to initialize CEF. The
+                        // EDT does that now, because the caller expects it to be done.
+                        if (SwingUtilities.isEventDispatchThread()) libraryPath = getJcefLibPath();
+                        break;
+
+                    case INITIALIZED:
+                        break;
+
+                    default:
+                        throw new IllegalStateException("Can't crate client in state " + state_);
+                }
+                // Add the client before waiting for the EDT, so that a dispose() call on the
+                // EDT finds it.
+                client = new CefClient();
                 clients_.add(client);
-                return client;
-
-            default:
-                throw new IllegalStateException("Can't crate client in state " + state_);
+            }
+            if (libraryPath != null) initialize(libraryPath);
+            return client;
         }
     }
 
@@ -405,6 +446,10 @@ public class CefApp extends CefAppHandlerAdapter {
             Runnable r = new Runnable() {
                 @Override
                 public void run() {
+                    // Nothing to do if the EDT has already started CEF in its own
+                    // createClient() call, or if CefApp was disposed before the start.
+                    if (initializing_ || getState() != CefAppState.INITIALIZING) return;
+
                     System.out.println("initialize on " + Thread.currentThread()
                             + " with library path " + library_path);
 
