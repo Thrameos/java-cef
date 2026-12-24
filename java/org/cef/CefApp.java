@@ -296,12 +296,26 @@ public class CefApp extends CefAppHandlerAdapter {
      * state TERMINATED if CEF failed to initialize.
      */
     public final void dispose() {
+        HashSet<CefClient> clients;
         synchronized (startLock()) {
-            startShutdown();
+            clients = startShutdown();
+        }
+        // Never call a client while holding the CefApp lock: a closing client holds its
+        // own lock when it calls clientWasDisposed(). A client that finishes before its
+        // turn here ignores the call.
+        for (CefClient c : clients) {
+            c.dispose();
         }
     }
 
-    private synchronized void startShutdown() {
+    /**
+     * Enter the shutdown state.
+     * @return the clients that the caller has to dispose. Empty if there are none, or if
+     *         there is nothing to shut down.
+     */
+    private synchronized HashSet<CefClient> startShutdown() {
+        // Use a copy of the HashSet to avoid iterating during modification.
+        HashSet<CefClient> clients = new HashSet<CefClient>();
         switch (getState()) {
             case NEW:
                 // Nothing to do inspite of invalidating the state
@@ -317,12 +331,8 @@ public class CefApp extends CefAppHandlerAdapter {
                     shutdown();
                 } else {
                     // shutdown() will be called from clientWasDisposed() when the last
-                    // client is gone.
-                    // Use a copy of the HashSet to avoid iterating during modification.
-                    HashSet<CefClient> clients = new HashSet<CefClient>(clients_);
-                    for (CefClient c : clients) {
-                        c.dispose();
-                    }
+                    // client is gone. No client can be added in this state.
+                    clients.addAll(clients_);
                 }
                 break;
 
@@ -333,6 +343,7 @@ public class CefApp extends CefAppHandlerAdapter {
                 // or was never created (shouldn't be possible)
                 break;
         }
+        return clients;
     }
 
     /**
