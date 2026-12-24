@@ -138,6 +138,9 @@ public class CefApp extends CefAppHandlerAdapter {
     private static CefAppState state_ = CefAppState.NONE;
     private Timer workTimer_ = null;
     private boolean shutdownStarted_ = false; // Accessed only on the EDT.
+    private boolean initializing_ = false; // CEF is starting. Accessed only on the EDT.
+    private boolean initialized_ = false; // CEF did start. Read only on the EDT.
+    private CefMainThread mainThread_ = null; // Null if the EDT runs CEF. Accessed only there.
     private HashSet<CefClient> clients_ = new HashSet<CefClient>();
     private CefSettings settings_ = null;
 
@@ -280,7 +283,8 @@ public class CefApp extends CefAppHandlerAdapter {
      * To shutdown the system, it's important to call the dispose
      * method. Calling this method closes all client instances with
      * and all browser instances each client owns. After that the
-     * message loop is terminated and CEF is shutdown.
+     * message loop is terminated and CEF is shutdown. CefApp also ends in
+     * state TERMINATED if CEF failed to initialize.
      */
     public final void dispose() {
         // Never call a client while holding the CefApp lock: a closing client holds its
@@ -307,6 +311,7 @@ public class CefApp extends CefAppHandlerAdapter {
 
             case INITIALIZING:
             case INITIALIZED:
+            case INITIALIZATION_FAILED:
                 // (3) Shutdown sequence. Close all clients and continue.
                 setState(CefAppState.SHUTTING_DOWN);
                 if (clients_.isEmpty()) {
@@ -450,7 +455,21 @@ public class CefApp extends CefAppHandlerAdapter {
                         }
                     }
 
-                    if (N_Initialize(appHandler_, settings)) {
+                    initializing_ = true;
+                    try {
+                        if (OS.isMacintosh() || settings.windowless_rendering_enabled) {
+                            initialized_ = N_Initialize(appHandler_, settings);
+                        } else {
+                            // CEF has its own UI thread. See Context::Initialize().
+                            mainThread_ = new CefMainThread();
+                            CefAppHandler handler = mainThread_.runOnEdt(appHandler_);
+                            mainThread_.run(() -> initialized_ = N_Initialize(handler, settings));
+                        }
+                    } finally {
+                        // After a successful start handleNativeInitializeComplete() follows.
+                        if (!initialized_) initializing_ = false;
+                    }
+                    if (initialized_) {
                         setState(CefAppState.INITIALIZED);
                     } else {
                         setState(CefAppState.INITIALIZATION_FAILED);
@@ -464,6 +483,18 @@ public class CefApp extends CefAppHandlerAdapter {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    // Called from native code after N_Initialize() was successful. If CEF has its own UI
+    // thread, that thread calls this when it has finished its part of the initialization.
+    // CEF crashes if it is shut down before that.
+    private void handleNativeInitializeComplete() {
+        SwingUtilities.invokeLater(new Runnable() {
+            @Override
+            public void run() {
+                initializing_ = false;
+            }
+        });
     }
 
     /**
@@ -494,10 +525,39 @@ public class CefApp extends CefAppHandlerAdapter {
             @Override
             public void run() {
                 if (shutdownStarted_) return;
+                if (initializing_) {
+                    // CEF's own UI thread has not finished yet, or an application handler
+                    // runs a nested event loop during initialization. Try again soon. Don't
+                    // just wait for the end of initialization: Java ends an idle EDT after a
+                    // second, and CEF must be shut down on the thread that initialized it.
+                    Timer timer = new Timer(50, new ActionListener() {
+                        @Override
+                        public void actionPerformed(ActionEvent evt) {
+                            shutdown();
+                        }
+                    });
+                    timer.setRepeats(false);
+                    timer.start();
+                    return;
+                }
                 shutdownStarted_ = true;
                 stopMessageLoopTimer();
 
+                if (!initialized_) {
+                    // CEF never ran, so there is nothing to shut down. Only invalidate the
+                    // state, as dispose() does in state NEW.
+                    setState(CefAppState.TERMINATED);
+                    return;
+                }
+
                 System.out.println("shutdown on " + Thread.currentThread());
+                if (mainThread_ != null) {
+                    mainThread_.run(() -> {
+                        N_Shutdown();
+                        finishShutdown();
+                    });
+                    return;
+                }
                 N_Shutdown();
                 if (!OS.isMacintosh()) finishShutdown();
             }
@@ -538,6 +598,8 @@ public class CefApp extends CefAppHandlerAdapter {
             @Override
             public void run() {
                 if (shutdownStarted_ || getState() == CefAppState.TERMINATED) return;
+                // CEF failed to initialize, but had asked for this call before that.
+                if (!initialized_ && !initializing_) return;
 
                 // The maximum number of milliseconds we're willing to wait between
                 // calls to DoMessageLoopWork().
