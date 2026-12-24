@@ -18,9 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-124", ref: "audit/124-paint-event-lifetime", prod: "", config: Release, runs: 2, suite: "no", classes: "CefPaintEventLifetimeTest"}
-          - {name: "fix-124", ref: "audit/124-paint-event-lifetime", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefPaintEventLifetimeTest"}
-          - {name: "base-124", ref: "audit/124-paint-event-lifetime", prod: "origin/master", config: Release, runs: 2, suite: "no", classes: "CefPaintEventLifetimeTest"}
+          - {name: "all-start", ref: "future/all-fixes", prod: "", config: Release, runs: 1, suite: "no", classes: "CefAppStartDeadlockTest InterruptedCreateClientTest CefAppShutdownThreadTest CefAppDisposeAfterFailedStartTest CefAppDisposeWhileClosingTest CefURLRequestAfterShutdownTest"}
+          - {name: "all-start", ref: "future/all-fixes", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefAppStartDeadlockTest InterruptedCreateClientTest CefAppShutdownThreadTest CefAppDisposeAfterFailedStartTest CefAppDisposeWhileClosingTest CefURLRequestAfterShutdownTest"}
+          - {name: "all-suite", ref: "future/all-fixes", prod: "", config: Release, runs: 1, suite: "yes", classes: ""}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
