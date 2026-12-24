@@ -18,20 +18,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-126", ref: "audit/126-dispose-after-failed-start", prod: "", config: Release, runs: 3, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
-          - {name: "fix-305", ref: "audit/305-shutdown-before-context", prod: "", config: Release, runs: 3, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
-          - {name: "fix-116", ref: "audit/116-start-deadlock", prod: "", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
-          - {name: "fix-116", ref: "audit/116-start-deadlock", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
-          - {name: "fix-257", ref: "audit/257-cef-thread", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
-          - {name: "fix-257-and-116", ref: "ci/257-with-116", prod: "", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
-          - {name: "fix-622", ref: "audit/152-preference-map-key", prod: "", config: Release, runs: 2, suite: "no", classes: "PreferenceMapKeyTest"}
+          - {name: "fix-624", ref: "audit/128-urlrequest-after-shutdown", prod: "", config: Release, runs: 4, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
+          - {name: "fix-624", ref: "audit/128-urlrequest-after-shutdown", prod: "", config: Debug, runs: 3, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
+          - {name: "fix-625", ref: "audit/269-second-close", prod: "", config: Release, runs: 3, suite: "no", classes: "WindowedDisposeAfterCloseTest"}
           - {name: "pr-595", ref: "upstream/cookie-manager-results", prod: "", config: Release, runs: 1, suite: "no", classes: "CefCookieManagerTest"}
-          - {name: "base-595", ref: "upstream/cookie-manager-results", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "CefCookieManagerTest"}
-          - {name: "pr-624", ref: "upstream/urlrequest-after-shutdown", prod: "", config: Release, runs: 3, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
-          - {name: "pr-624", ref: "upstream/urlrequest-after-shutdown", prod: "", config: Debug, runs: 2, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
-          - {name: "base-625", ref: "upstream/linux-close-disposed-frame", prod: "origin/master", config: Release, runs: 2, suite: "no", classes: "WindowedDisposeAfterCloseTest"}
-          - {name: "base-606", ref: "upstream/browser-focus-test-input-ready", prod: "origin/master", config: Release, runs: 3, suite: "no", classes: "BrowserFocusTest"}
-          - {name: "master", ref: "upstream/ci-github-actions", prod: "", config: Release, runs: 1, suite: "yes", classes: "BrowserFocusTest"}
+          - {name: "pr-595", ref: "upstream/cookie-manager-results", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefCookieManagerTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
@@ -78,6 +69,7 @@ jobs:
         run: |
           cp='out\win64'; for j in third_party/jogamp/jar/*.jar; do cp="$j;$cp"; done
           echo "TEST_CP=$cp" >> "$GITHUB_ENV"
+          javac -cp "$(ls third_party/junit/junit-platform-console-standalone-*.jar)" -d 'out\win64' ci-files/ci/StackLauncher.java
       - name: Test classes
         run: |
           mkdir -p logs; failed=0
@@ -85,8 +77,8 @@ jobs:
           for c in ${{ matrix.classes }}; do
             for i in $(seq ${{ matrix.runs }}); do
               stacks $c-$i & S=$!
-              timeout 420 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" \
-                -jar third_party/junit/junit-platform-console-standalone-*.jar -cp "$TEST_CP" \
+              timeout 200 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" \
+                -cp "$TEST_CP;$(ls third_party/junit/junit-platform-console-standalone-*.jar)" StackLauncher \
                 --details=tree --disable-banner --select-class=tests.junittests.$c > logs/$c-$i.log 2>&1 \
                 && r=ok || { r="FAILED ($?)"; failed=$((failed+1)); }
               kill $S 2>/dev/null || true
