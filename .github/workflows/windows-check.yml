@@ -18,39 +18,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-305", ref: "audit/305-shutdown-before-context", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
-          - {name: "fix-116", ref: "audit/116-start-deadlock", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
-          - {name: "fix-116", ref: "audit/116-start-deadlock", config: Debug, runs: 1, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
-          - {name: "fix-257", ref: "audit/257-cef-thread", config: Debug, runs: 1, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppShutdownThreadTest"}
-          - {name: "fix-257-and-116", ref: "ci/257-with-116", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest CefAppShutdownThreadTest"}
-          - {name: "pr-625", ref: "upstream/linux-close-disposed-frame", config: Release, runs: 2, suite: "no", classes: "WindowedDisposeAfterCloseTest"}
-          - {name: "pr-624", ref: "upstream/urlrequest-after-shutdown", config: Release, runs: 2, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
-          - {name: "pr-622", ref: "upstream/preference-map-conversion", config: Release, runs: 2, suite: "no", classes: "PreferenceConcurrentChangeTest PreferenceMapKeyTest"}
-          - {name: "pr-621", ref: "upstream/native-ref-per-role", config: Release, runs: 2, suite: "no", classes: "CombinedHandlerTest"}
-          - {name: "pr-620", ref: "upstream/refused-force-close", config: Release, runs: 2, suite: "no", classes: "ForceCloseTest"}
-          - {name: "pr-619", ref: "upstream/before-close-exception", config: Release, runs: 2, suite: "no", classes: "BeforeCloseExceptionTest"}
-          - {name: "pr-618", ref: "upstream/app-dispose-deadlock", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeWhileClosingTest"}
-          - {name: "pr-617", ref: "upstream/js-dialog-handled-and-suppressed", config: Release, runs: 2, suite: "no", classes: "JSDialogSuppressTest"}
-          - {name: "pr-616", ref: "upstream/null-cookie-print-area", config: Release, runs: 2, suite: "no", classes: "NullArgumentTest"}
-          - {name: "pr-615", ref: "upstream/close-before-created", config: Release, runs: 2, suite: "no", classes: "CloseDuringCreationTest"}
-          - {name: "pr-614", ref: "upstream/default-view-rect", config: Release, runs: 2, suite: "no", classes: "DefaultViewRectTest"}
-          - {name: "pr-613", ref: "upstream/read-response-negative-count", config: Release, runs: 2, suite: "no", classes: "ReadResponseTest"}
-          - {name: "pr-612", ref: "upstream/osr-empty-view-size", config: Release, runs: 2, suite: "no", classes: "OsrResizeTest"}
-          - {name: "pr-611", ref: "upstream/url-request-flags", config: Release, runs: 2, suite: "no", classes: "CefURLRequestFlagsTest CefURLRequestTest"}
-          - {name: "pr-610", ref: "upstream/url-request-release-thread", config: Release, runs: 2, suite: "no", classes: "CefURLRequestDisposeTest CefURLRequestTest"}
-          - {name: "pr-609", ref: "upstream/url-request-cancel-deadlock", config: Release, runs: 2, suite: "no", classes: "CefURLRequestCancelTest CefURLRequestTest"}
-          - {name: "pr-608", ref: "upstream/url-request-client-reuse", config: Release, runs: 2, suite: "no", classes: "CefURLRequestSharedClientTest CefURLRequestTest"}
-          - {name: "pr-605", ref: "upstream/transition-type-qualifiers", config: Release, runs: 2, suite: "no", classes: "CefRequestTransitionTypeTest"}
-          - {name: "pr-603", ref: "upstream/request-context-pref-ui-thread", config: Release, runs: 2, suite: "no", classes: "RequestContextPreferenceThreadTest"}
-          - {name: "pr-601", ref: "upstream/response-read-only-guard", config: Release, runs: 2, suite: "no", classes: "CefRequestTest"}
-          - {name: "pr-599", ref: "upstream/post-data-element-tostring-empty", config: Release, runs: 2, suite: "no", classes: "CefPostDataElementTest"}
-          - {name: "pr-597", ref: "upstream/menu-model-submenu-lifetime", config: Release, runs: 2, suite: "no", classes: "CefContextMenuTest"}
-          - {name: "pr-595", ref: "upstream/cookie-manager-results", config: Release, runs: 2, suite: "no", classes: "CefCookieManagerTest"}
-          - {name: "pr-593", ref: "upstream/set-preference-null-reset", config: Release, runs: 2, suite: "no", classes: "RequestContextMapPreferenceTest"}
-          - {name: "pr-591", ref: "upstream/request-context-dispose-race", config: Release, runs: 2, suite: "no", classes: "CefRequestContextTest"}
-          - {name: "pr-585", ref: "upstream/remove-router-cancels-pending", config: Release, runs: 2, suite: "no", classes: "CefMessageRouterTest"}
-          - {name: "pr-584", ref: "upstream/scheme-factory-null-frame", config: Release, runs: 2, suite: "no", classes: "CefURLRequestTest"}
-          - {name: "pr-606", ref: "upstream/browser-focus-test-input-ready", config: Release, runs: 3, suite: "no", classes: "BrowserFocusTest"}
+          - {name: "fix-126", ref: "audit/126-dispose-after-failed-start", prod: "", config: Release, runs: 3, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
+          - {name: "fix-305", ref: "audit/305-shutdown-before-context", prod: "", config: Release, runs: 3, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
+          - {name: "fix-116", ref: "audit/116-start-deadlock", prod: "", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
+          - {name: "fix-116", ref: "audit/116-start-deadlock", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
+          - {name: "fix-257", ref: "audit/257-cef-thread", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefAppDisposeAfterFailedStartTest"}
+          - {name: "fix-257-and-116", ref: "ci/257-with-116", prod: "", config: Release, runs: 2, suite: "no", classes: "CefAppDisposeAfterFailedStartTest CefAppStartDeadlockTest"}
+          - {name: "fix-622", ref: "audit/152-preference-map-key", prod: "", config: Release, runs: 2, suite: "no", classes: "PreferenceMapKeyTest"}
+          - {name: "pr-595", ref: "upstream/cookie-manager-results", prod: "", config: Release, runs: 1, suite: "no", classes: "CefCookieManagerTest"}
+          - {name: "base-595", ref: "upstream/cookie-manager-results", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "CefCookieManagerTest"}
+          - {name: "pr-624", ref: "upstream/urlrequest-after-shutdown", prod: "", config: Release, runs: 3, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
+          - {name: "pr-624", ref: "upstream/urlrequest-after-shutdown", prod: "", config: Debug, runs: 2, suite: "no", classes: "CefURLRequestAfterShutdownTest"}
+          - {name: "base-625", ref: "upstream/linux-close-disposed-frame", prod: "origin/master", config: Release, runs: 2, suite: "no", classes: "WindowedDisposeAfterCloseTest"}
+          - {name: "base-606", ref: "upstream/browser-focus-test-input-ready", prod: "origin/master", config: Release, runs: 3, suite: "no", classes: "BrowserFocusTest"}
+          - {name: "master", ref: "upstream/ci-github-actions", prod: "", config: Release, runs: 1, suite: "yes", classes: "BrowserFocusTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
@@ -100,14 +81,17 @@ jobs:
       - name: Test classes
         run: |
           mkdir -p logs; failed=0
+          stacks() { sleep 240; for p in $(jps -q); do echo "=== $p"; timeout 20 jstack -l $p || true; done > "logs/stacks-$1.txt" 2>&1; }
           for c in ${{ matrix.classes }}; do
             for i in $(seq ${{ matrix.runs }}); do
-              timeout 900 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" \
+              stacks $c-$i & S=$!
+              timeout 420 java --add-exports=java.desktop/sun.awt=ALL-UNNAMED -Djava.library.path="$LIB" \
                 -jar third_party/junit/junit-platform-console-standalone-*.jar -cp "$TEST_CP" \
                 --details=tree --disable-banner --select-class=tests.junittests.$c > logs/$c-$i.log 2>&1 \
                 && r=ok || { r="FAILED ($?)"; failed=$((failed+1)); }
+              kill $S 2>/dev/null || true
               echo "CHECK $c run $i: $r $(grep -aoE '[0-9]+ tests (successful|failed)' logs/$c-$i.log | tr '\n' ' ')"
-              grep -aE '\[X\]' logs/$c-$i.log | cut -c1-220 || true
+              grep -aE '✘|\[X\]' logs/$c-$i.log | cut -c1-220 || true
             done
           done
           [ $failed = 0 ]
