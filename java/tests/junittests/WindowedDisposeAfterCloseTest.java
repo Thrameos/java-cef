@@ -47,6 +47,24 @@ class WindowedDisposeAfterCloseTest {
         assertTrue(runChild("later").contains("RESULT closed"), "A browser did not close");
     }
 
+    // The close starts after the frame is gone.
+    @Test
+    void disposeFrameWhileUiThreadIsBusy() throws Exception {
+        assertTrue(runChild("busy").contains("RESULT closed"), "A browser did not close");
+    }
+
+    // A browser whose component was never displayed.
+    @Test
+    void closeBeforeDisplay() throws Exception {
+        assertTrue(runChild("hidden").contains("RESULT closed"), "A browser did not close");
+    }
+
+    // Moving a browser between frames must not lose its window.
+    @Test
+    void moveBetweenFrames() throws Exception {
+        assertTrue(runChild("move").contains("RESULT closed"), "A browser did not close");
+    }
+
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
     private static String runChild(String mode) throws Exception {
         Path dir = Files.createTempDirectory("jcef");
@@ -117,6 +135,7 @@ class WindowedDisposeAfterCloseTest {
     // windowless rendering, which the other tests in this JVM need.
     public static class Child {
         private static final int ROUNDS = 10;
+        private static final int MOVES = 20;
 
         public static void main(String[] args) throws Exception {
             startWatchdog();
@@ -128,23 +147,36 @@ class WindowedDisposeAfterCloseTest {
             for (int i = 1; i <= ROUNDS; i++) {
                 System.out.println("browser " + i);
                 System.out.flush();
-                openAndClose(args[0].equals("direct"));
+                openAndClose(args[0]);
             }
             finish("closed");
         }
 
         // Does not return if onBeforeClose() is not called.
-        private static void openAndClose(boolean direct) throws Exception {
+        private static void openAndClose(String mode) throws Exception {
             CountDownLatch loaded = new CountDownLatch(1);
+            CountDownLatch disposed = new CountDownLatch(1);
             CountDownLatch closed = new CountDownLatch(1);
+            CountDownLatch moved = new CountDownLatch(MOVES);
             CefClient client = CefApp.getInstance().createClient();
             client.addLoadHandler(new CefLoadHandlerAdapter() {
                 @Override
                 public void onLoadEnd(CefBrowser browser, CefFrame frame, int httpStatusCode) {
                     loaded.countDown();
+                    if (!mode.equals("busy")) return;
+                    try {
+                        disposed.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
                 }
             });
             client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
+                @Override
+                public void onAfterParentChanged(CefBrowser browser) {
+                    moved.countDown();
+                }
+
                 @Override
                 public void onBeforeClose(CefBrowser browser) {
                     closed.countDown();
@@ -154,20 +186,35 @@ class WindowedDisposeAfterCloseTest {
             CefBrowser[] browser = {null};
             SwingUtilities.invokeAndWait(() -> {
                 browser[0] = client.createBrowser("data:text/html,test", false, false);
+                if (mode.equals("hidden")) {
+                    browser[0].createImmediately();
+                    return;
+                }
                 window.add(browser[0].getUIComponent());
                 window.setSize(400, 300);
                 window.setVisible(true);
             });
             loaded.await();
+            if (mode.equals("move")) {
+                JFrame other = new JFrame();
+                SwingUtilities.invokeAndWait(() -> other.setVisible(true));
+                for (int i = 0; i < MOVES; i++) {
+                    JFrame target = i % 2 == 0 ? other : window;
+                    SwingUtilities.invokeAndWait(() -> target.add(browser[0].getUIComponent()));
+                }
+                moved.await();
+            }
             SwingUtilities.invokeAndWait(() -> {
                 browser[0].close(true);
-                if (direct) window.dispose();
+                if (mode.equals("direct") || mode.equals("busy")) window.dispose();
+                disposed.countDown();
             });
             System.out.println("closing");
             System.out.flush();
             closed.await();
             System.out.println("onBeforeClose");
-            if (!direct) SwingUtilities.invokeAndWait(window::dispose);
+            if (mode.equals("later") || mode.equals("move"))
+                SwingUtilities.invokeAndWait(window::dispose);
         }
 
         private static void finish(String result) {
