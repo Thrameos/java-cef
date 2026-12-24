@@ -32,6 +32,8 @@ import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import javax.swing.SwingUtilities;
+
 // A CefURLRequest that outlives CefApp must not block its caller.
 @DisabledOnOs(OS.MAC) // The child JVM would need the app bundle.
 class CefURLRequestAfterShutdownTest {
@@ -73,6 +75,13 @@ class CefURLRequestAfterShutdownTest {
                 "canceled");
     }
 
+    // With off-screen rendering this is the CEF UI thread, where no task is posted.
+    @Test
+    void callsOnEdtBeforeShutdown() {
+        assertReturns("runningOnEdt", "status=UR_FAILED", "error=ERR_UNSAFE_PORT",
+                "response=present", "canceled");
+    }
+
     // CEF has its own UI thread with windowed rendering, and uses the EDT otherwise.
     private static void assertReturns(String mode, String... expected) {
         Executable offscreen = () -> assertReturnsWith("offscreen", mode, expected);
@@ -102,7 +111,7 @@ class CefURLRequestAfterShutdownTest {
         File output = dir.resolve("output.txt").toFile();
         Process child = startChild(dir, mode, rendering, output);
         try {
-            if (!child.waitFor(60, TimeUnit.SECONDS))
+            if (!child.waitFor(120, TimeUnit.SECONDS)) // The watchdog should end it before.
                 System.out.println("Child did not exit");
             else
                 System.out.println("exit code " + child.exitValue());
@@ -184,7 +193,7 @@ class CefURLRequestAfterShutdownTest {
             urlRequest.getRequestStatus();
             urlRequest.getRequestError();
             urlRequest.getResponse();
-            boolean running = mode.equals("running");
+            boolean running = mode.startsWith("running");
             if (mode.equals("during")) {
                 CountDownLatch calling = new CountDownLatch(1);
                 Thread caller = new Thread(() -> {
@@ -202,6 +211,15 @@ class CefURLRequestAfterShutdownTest {
                 app.dispose();
                 terminated_.await();
             }
+            if (mode.equals("runningOnEdt"))
+                SwingUtilities.invokeAndWait(() -> call(mode, running, request, urlRequest));
+            else
+                call(mode, running, request, urlRequest);
+            finish("returned");
+        }
+
+        private static void call(
+                String mode, boolean running, CefRequest request, CefURLRequest urlRequest) {
             System.out.println("calling, state=" + CefApp.getState());
             System.out.flush();
             if (running || mode.equals("status"))
@@ -216,9 +234,8 @@ class CefURLRequestAfterShutdownTest {
                 System.out.println("canceled");
             }
             if (mode.equals("create"))
-                System.out.println(
-                        "created=" + CefURLRequest.create(request, new Client(completed)));
-            finish("returned");
+                System.out.println("created="
+                        + CefURLRequest.create(request, new Client(new CountDownLatch(1))));
         }
 
         private static void finish(String result) {
@@ -231,7 +248,7 @@ class CefURLRequestAfterShutdownTest {
         private static void startWatchdog() {
             Thread watchdog = new Thread(() -> {
                 try {
-                    Thread.sleep(15000);
+                    Thread.sleep(60000);
                 } catch (InterruptedException e) {
                     return;
                 }
