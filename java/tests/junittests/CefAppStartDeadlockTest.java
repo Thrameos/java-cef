@@ -93,14 +93,13 @@ class CefAppStartDeadlockTest {
     }
 
     // The EDT interrupts a thread in getInstance() and waits until the call has returned.
-    // The interrupt must not get lost, and must not end the next createClient() as well.
+    // The interrupt must not end the next createClient() as well.
     @Test
     void getInstanceInterruptedByEdt() throws Exception {
         String output = runChild("interrupted");
-        assertTrue(output.contains("version=null interrupted=true"),
-                "getInstance() lost the interrupt or waited for the EDT");
-        assertTrue(output.contains("state=INITIALIZED interrupted=true"),
-                "createClient() did not wait or lost the interrupt");
+        assertTrue(output.contains("version=null interrupted=false"),
+                "getInstance() waited for the EDT or kept the interrupted status");
+        assertTrue(output.contains("state=INITIALIZED"), "createClient() did not wait");
         assertTrue(output.contains("RESULT done"), "getInstance() hung");
     }
 
@@ -347,11 +346,9 @@ class CefAppStartDeadlockTest {
                         "version=" + app.getVersion() + " interrupted=" + Thread.interrupted());
                 // Must not wait either.
                 CefApp.getInstance();
-                main.interrupt();
                 returned.complete(app);
                 app.createClient();
-                System.out.println(
-                        "state=" + CefApp.getState() + " interrupted=" + Thread.interrupted());
+                System.out.println("state=" + CefApp.getState());
             } else if (mode.equals("edt")) {
                 CefApp app = CefApp.getInstance(settings);
                 SwingUtilities.invokeAndWait(() -> {

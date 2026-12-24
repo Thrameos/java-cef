@@ -153,9 +153,8 @@ public class CefApp extends CefAppHandlerAdapter {
     // The two steps of the start. Each runs once, on the EDT.
     private final FutureTask<Void> preInitializeTask_;
     private FutureTask<Void> initializeTask_ = null;
-    // The thread whose getInstance() was interrupted and did not wait for
-    // |preInitializeTask_|. Its createClient() makes up for that.
-    private volatile Thread interruptedThread_ = null;
+    // getInstance() was interrupted and did not wait for |preInitializeTask_|.
+    private volatile boolean preInitializeInterrupted_ = false;
 
     /**
      * To get an instance of this class, use the method
@@ -199,26 +198,21 @@ public class CefApp extends CefAppHandlerAdapter {
      * Wait for a task that is queued for the AWT event dispatching thread (EDT). The EDT
      * itself doesn't wait, but runs the task at once. Never call this with a CefApp lock
      * held: the EDT can need that lock before it gets to the task.
-     * @return false if the thread was interrupted. Its interrupted status is set again.
      */
-    private static boolean waitForEdtTask(FutureTask<Void> task) {
+    private static void waitForEdtTask(FutureTask<Void> task) throws InterruptedException {
         try {
             if (SwingUtilities.isEventDispatchThread()) {
                 // Does nothing if the task has already started.
                 task.run();
                 // The task is still running if it called an application handler that
                 // called us. Waiting for it would never end.
-                if (!task.isDone()) return true;
+                if (!task.isDone()) return;
             }
             task.get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
         } catch (ExecutionException e) {
             if (e.getCause() instanceof Error) throw(Error) e.getCause();
             e.printStackTrace();
         }
-        return true;
     }
 
     /**
@@ -242,9 +236,9 @@ public class CefApp extends CefAppHandlerAdapter {
      * Get an instance of this class.
      *
      * The first call prepares the native code on the AWT event dispatching thread and
-     * waits for it. If the calling thread is interrupted, the call returns earlier, with
-     * the interrupted status of the thread set. The native code may then not be ready until
-     * this thread has called createClient().
+     * waits for it. If the calling thread is interrupted, the call prints a stack trace and
+     * returns earlier, and the interrupted status of the thread is cleared. The native code
+     * may then not be ready until createClient() has returned.
      * @return an instance of this class
      * @throws UnsatisfiedLinkError if a native library can't be used, for example because
      *         startup() was not called. The next call tries again.
@@ -266,10 +260,12 @@ public class CefApp extends CefAppHandlerAdapter {
         CefApp app = getOrCreateInstance(args, settings);
         // Don't wait again after an interrupt: the EDT may be waiting for a thread that calls
         // this, and a client calls this with its own lock held.
-        if (app.interruptedThread_ != null && !app.preInitializeTask_.isDone()) return app;
+        if (app.preInitializeInterrupted_) return app;
         try {
-            if (!waitForEdtTask(app.preInitializeTask_))
-                app.interruptedThread_ = Thread.currentThread();
+            waitForEdtTask(app.preInitializeTask_);
+        } catch (InterruptedException e) {
+            app.preInitializeInterrupted_ = true;
+            e.printStackTrace();
         } catch (Error e) {
             forgetInstance(app);
             throw e;
@@ -396,21 +392,19 @@ public class CefApp extends CefAppHandlerAdapter {
      * @throws IllegalStateException if CEF failed to initialize or CefApp was disposed
      */
     public CefClient createClient() {
-        // An interrupt that has ended getInstance() doesn't end this call as well.
-        boolean interrupted = interruptedThread_ == Thread.currentThread() && Thread.interrupted();
+        FutureTask<Void> initializeTask = startInitialize();
         try {
-            waitForEdtTask(preInitializeTask_);
-            FutureTask<Void> initializeTask = startInitialize();
             if (initializeTask != null) waitForEdtTask(initializeTask);
-            return addClient();
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt();
+        } catch (InterruptedException e) {
+            // The task stays queued. Leave it to the caller to handle the interrupt.
+            Thread.currentThread().interrupt();
         }
+        return addClient();
     }
 
     /**
      * Start to initialize CEF, if that has not happened yet.
-     * @return the task to wait for, or null if initialization is over
+     * @return the task to wait for, or null if CefApp was disposed before
      */
     private synchronized FutureTask<Void> startInitialize() {
         if (getState() == CefAppState.NEW) {
@@ -420,7 +414,7 @@ public class CefApp extends CefAppHandlerAdapter {
             // thread can only queue shutdown() after it.
             initializeTask_ = initialize(libraryPath);
         }
-        return getState() == CefAppState.INITIALIZING ? initializeTask_ : null;
+        return initializeTask_;
     }
 
     private synchronized CefClient addClient() {
@@ -497,6 +491,9 @@ public class CefApp extends CefAppHandlerAdapter {
             @Override
             public void run() {
                 try {
+                    // Not done yet if getInstance() was interrupted.
+                    waitForEdtTask(preInitializeTask_);
+
                     System.out.println("initialize on " + Thread.currentThread()
                             + " with library path " + library_path);
 
