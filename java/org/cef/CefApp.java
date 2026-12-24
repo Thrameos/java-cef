@@ -141,6 +141,9 @@ public class CefApp extends CefAppHandlerAdapter {
     private static CefAppState state_ = CefAppState.NONE; // Guarded by |stateLock_|.
     private Timer workTimer_ = null;
     private boolean shutdownStarted_ = false; // Accessed only on the EDT.
+    private boolean shutdownPending_ = false; // Accessed only on the EDT.
+    private boolean initializing_ = false; // CEF is starting. Accessed only on the EDT.
+    private boolean initialized_ = false; // CEF did start. Accessed only on the EDT.
     private HashSet<CefClient> clients_ = new HashSet<CefClient>();
     private CefSettings settings_ = null;
     // The two steps of the start. Each runs once, on the EDT.
@@ -322,7 +325,8 @@ public class CefApp extends CefAppHandlerAdapter {
      * To shutdown the system, it's important to call the dispose
      * method. Calling this method closes all client instances with
      * and all browser instances each client owns. After that the
-     * message loop is terminated and CEF is shutdown.
+     * message loop is terminated and CEF is shutdown. CefApp also ends in
+     * state TERMINATED if CEF failed to initialize.
      */
     public synchronized final void dispose() {
         switch (getState()) {
@@ -333,6 +337,7 @@ public class CefApp extends CefAppHandlerAdapter {
 
             case INITIALIZING:
             case INITIALIZED:
+            case INITIALIZATION_FAILED:
                 // (3) Shutdown sequence. Close all clients and continue.
                 setState(CefAppState.SHUTTING_DOWN);
                 if (clients_.isEmpty()) {
@@ -505,7 +510,14 @@ public class CefApp extends CefAppHandlerAdapter {
                         }
                     }
 
-                    if (N_Initialize(appHandler_, settings)) {
+                    initializing_ = true;
+                    try {
+                        initialized_ = N_Initialize(appHandler_, settings);
+                    } finally {
+                        initializing_ = false;
+                        if (shutdownPending_) shutdown();
+                    }
+                    if (initialized_) {
                         setState(CefAppState.INITIALIZED);
                     } else {
                         setState(CefAppState.INITIALIZATION_FAILED);
@@ -548,8 +560,21 @@ public class CefApp extends CefAppHandlerAdapter {
             @Override
             public void run() {
                 if (shutdownStarted_) return;
+                if (initializing_) {
+                    // An application handler runs a nested event loop during initialization.
+                    // The end of initialization calls shutdown() again.
+                    shutdownPending_ = true;
+                    return;
+                }
                 shutdownStarted_ = true;
                 stopMessageLoopTimer();
+
+                if (!initialized_) {
+                    // CEF never ran, so there is nothing to shut down. Only invalidate the
+                    // state, as dispose() does in state NEW.
+                    setState(CefAppState.TERMINATED);
+                    return;
+                }
 
                 System.out.println("shutdown on " + Thread.currentThread());
                 N_Shutdown();
@@ -592,6 +617,8 @@ public class CefApp extends CefAppHandlerAdapter {
             @Override
             public void run() {
                 if (shutdownStarted_ || getState() == CefAppState.TERMINATED) return;
+                // CEF failed to initialize, but had asked for this call before that.
+                if (!initialized_ && !initializing_) return;
 
                 // The maximum number of milliseconds we're willing to wait between
                 // calls to DoMessageLoopWork().
