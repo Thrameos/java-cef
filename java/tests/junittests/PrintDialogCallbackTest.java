@@ -26,6 +26,8 @@ import org.cef.handler.CefLoadHandlerAdapter;
 import org.cef.handler.CefPrintHandlerAdapter;
 import org.cef.misc.CefPrintSettings;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.Dimension;
 import java.awt.Rectangle;
@@ -48,6 +50,7 @@ import javax.swing.SwingUtilities;
 
 // An onPrintDialog() or onPrintJob() that runs its callback and then returns
 // false or throws must not crash the JVM.
+@EnabledOnOs(OS.LINUX) // CEF only uses CefPrintHandler there.
 class PrintDialogCallbackTest {
     @Test
     void dialogCanceledAndRefused() throws Exception {
