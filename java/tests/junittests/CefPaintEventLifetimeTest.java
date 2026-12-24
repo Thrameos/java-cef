@@ -60,6 +60,12 @@ class CefPaintEventLifetimeTest {
         assertTrue(runChild("resize").contains("RESULT same"), "The frame was lost");
     }
 
+    // The frame has no bytes after the pixels when the view gets smaller.
+    @Test
+    void frameHasSizeOfSmallerView() throws Exception {
+        assertTrue(runChild("shrink").contains("RESULT size true"), "The frame has a wrong size");
+    }
+
     // Control: read the frame twice inside the listener.
     @Test
     void frameIsReadableInListener() throws Exception {
@@ -172,6 +178,10 @@ class CefPaintEventLifetimeTest {
                         frame.set(pixels);
                         if (mode.equals("position")) pixels.position(pixels.limit());
                         painted.countDown();
+                    } else if (mode.equals("shrink")) {
+                        int size = event.getWidth() * event.getHeight() * 4;
+                        if (size < expected.get().length)
+                            finish("size " + (pixels.remaining() == size));
                     } else if (event.getPopup()) {
                         replaced.countDown();
                     } else if (mode.equals("position")) {
@@ -195,6 +205,8 @@ class CefPaintEventLifetimeTest {
                                 -> browser.get().getRenderHandler().onPaint(browser.get(), true,
                                         new Rectangle[0], ByteBuffer.allocateDirect(size), 1,
                                         size / 4));
+            } else if (mode.equals("shrink")) {
+                SwingUtilities.invokeAndWait(() -> window.get().setSize(300, 200));
             } else if (!mode.equals("resize")) {
                 browser.get().executeJavaScript("document.body.style.background='blue'", "", 0);
             } else {
