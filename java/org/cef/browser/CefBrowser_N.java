@@ -47,6 +47,7 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
     private volatile Point inspectAt_ = null;
     private volatile CefDevToolsClient devToolsClient_ = null;
     private boolean closeAllowed_ = false;
+    private boolean closeRefused_ = false;
     private volatile boolean isClosed_ = false;
     private volatile boolean isClosing_ = false;
     private boolean isCreated_ = false; // Guarded by |closeLock_|.
@@ -105,6 +106,11 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
     @Override
     public synchronized void setCloseAllowed() {
         closeAllowed_ = true;
+        if (closeRefused_) {
+            // Let close(true) try again.
+            closeRefused_ = false;
+            isClosing_ = false;
+        }
     }
 
     @Override
@@ -114,6 +120,7 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
             return false;
         }
 
+        closeRefused_ = isClosing_;
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {
