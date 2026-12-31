@@ -635,7 +635,7 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
             CompletableFuture<BufferedImage> failed = new CompletableFuture<BufferedImage>();
             failed.completeExceptionally(new IllegalStateException(closed
                             ? "The browser is closed"
-                            : "The browser component is not shown in a window"));
+                            : "The browser component is not shown in a window or not painted yet"));
             return failed;
         }
         GL2 gl = currentGl.getGL2();
