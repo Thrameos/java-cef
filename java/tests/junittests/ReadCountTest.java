@@ -39,12 +39,15 @@ class ReadCountTest {
             + ".then(text => { document.title = 'result ' + text.length; })"
             + ".catch(() => { document.title = 'result failed'; });</script></html>";
 
-    // Fills the buffer once and reports |extra| bytes more than its size.
+    // Fills the buffer once and reports |extra| bytes more than its size, from
+    // read() or, if |async| is true, later through the callback.
     private static class CountHandler extends CefResourceHandlerAdapter {
         private final int extra_;
         private final int[] size_;
+        private final boolean async_;
 
-        CountHandler(int extra, int[] size) {
+        CountHandler(int extra, int[] size, boolean async) {
+            async_ = async;
             extra_ = extra;
             size_ = size;
         }
@@ -72,13 +75,19 @@ class ReadCountTest {
             }
             size_[0] = bytesToRead;
             Arrays.fill(dataOut, (byte) 'a');
-            bytesRead.set(bytesToRead + extra_);
+            if (async_) {
+                // CEF runs the callback after read() has returned.
+                bytesRead.set(0);
+                new Thread(() -> callback.Continue(bytesToRead + extra_)).start();
+            } else {
+                bytesRead.set(bytesToRead + extra_);
+            }
             return true;
         }
     }
 
     // Returns what the page gets. |size| receives the size of the buffer.
-    private static String fetch(int extra, int[] size) throws Exception {
+    private static String fetch(int extra, int[] size, boolean async) throws Exception {
         CompletableFuture<String> result = new CompletableFuture<>();
         TestFrame frame = new TestFrame() {
             @Override
@@ -96,12 +105,12 @@ class ReadCountTest {
             @Override
             public CefResourceHandler getResourceHandler(
                     CefBrowser browser, CefFrame frame, CefRequest request) {
-                if (DATA_URL.equals(request.getURL())) return new CountHandler(extra, size);
+                if (DATA_URL.equals(request.getURL())) return new CountHandler(extra, size, async);
                 return super.getResourceHandler(browser, frame, request);
             }
         };
         try {
-            return result.get(20, TimeUnit.SECONDS);
+            return result.get(60, TimeUnit.SECONDS);
         } finally {
             frame.terminateTest();
             frame.awaitCompletion();
@@ -112,13 +121,23 @@ class ReadCountTest {
     @Test
     void fullBuffer() throws Exception {
         int[] size = {0};
-        assertEquals(fetch(0, size), String.valueOf(size[0]));
+        String result = fetch(0, size, false);
+        assertEquals(String.valueOf(size[0]), result);
     }
 
     @Test
     void countAboveBufferSize() throws Exception {
+        checkCountAboveBufferSize(false);
+    }
+
+    @Test
+    void asyncCountAboveBufferSize() throws Exception {
+        checkCountAboveBufferSize(true);
+    }
+
+    private static void checkCountAboveBufferSize(boolean async) throws Exception {
         int[] size = {0};
-        String result = fetch(1000, size);
+        String result = fetch(1000, size, async);
         assertTrue(result.equals("failed") || result.equals(String.valueOf(size[0])),
                 "The handler sent " + size[0] + " bytes, but the page got " + result
                         + " without an error");

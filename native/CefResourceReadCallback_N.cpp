@@ -34,6 +34,11 @@ Java_org_cef_callback_CefResourceReadCallback_1N_N_1Continue(
 
   void* data_out = reinterpret_cast<void*>(nativeBufferRef);
 
+  if (bytes_read > env->GetArrayLength(javaBuffer)) {
+    // There is no data past the end of the buffer. Fail the request.
+    bytes_read = -2;  // ERR_FAILED.
+  }
+
   if (bytes_read > 0) {
     jsize max_bytes = env->GetArrayLength(javaBuffer);
     jbyte* jbyte = env->GetByteArrayElements(javaBuffer, nullptr);
