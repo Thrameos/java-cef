@@ -182,6 +182,59 @@ class OsrTabKeyTest {
         });
     }
 
+    // Moves the focus with the Tab key from |from| to the browser.
+    private static void tabInto(Robot robot, TabFrame frame, Component from, int... modifiers)
+            throws Exception {
+        SwingUtilities.invokeAndWait(() -> from.requestFocus());
+        TabFrame.awaitFocusOwner(from, "The text field did not get the focus");
+        type(robot, KeyEvent.VK_TAB, modifiers);
+        TabFrame.awaitFocusOwner(frame.browser_.getUIComponent(),
+                "The Tab key did not move the focus to the browser");
+    }
+
+    @Test
+    void tabEntersAndLeavesForwards() throws Exception {
+        runInFrame(Content.FIELDS, (robot, frame) -> {
+            tabInto(robot, frame, frame.before_);
+            type(robot, KeyEvent.VK_C);
+            frame.awaitTitle("KEY:c@a", "The first field did not keep the focus");
+            type(robot, KeyEvent.VK_TAB);
+            type(robot, KeyEvent.VK_D);
+            frame.awaitTitle("KEY:d@b", "The second field did not get the focus");
+            type(robot, KeyEvent.VK_TAB);
+            frame.awaitTaken(true, frame.after_);
+            // Again, now that the focus has left the page at its end.
+            tabInto(robot, frame, frame.before_);
+            type(robot, KeyEvent.VK_TAB);
+            type(robot, KeyEvent.VK_E);
+            frame.awaitTitle("KEY:e@a", "Tab did not start at the first field again");
+            type(robot, KeyEvent.VK_TAB);
+            type(robot, KeyEvent.VK_TAB);
+            frame.awaitTaken(true, frame.after_);
+        });
+    }
+
+    @Test
+    void shiftTabEntersAndLeavesBackwards() throws Exception {
+        runInFrame(Content.FIELDS, (robot, frame) -> {
+            tabInto(robot, frame, frame.after_, KeyEvent.VK_SHIFT);
+            type(robot, KeyEvent.VK_C);
+            frame.awaitTitle("KEY:c@a", "The first field did not keep the focus");
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
+            frame.awaitTaken(false, frame.before_);
+            // Again, now that the focus has left the page at its start.
+            tabInto(robot, frame, frame.after_, KeyEvent.VK_SHIFT);
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
+            type(robot, KeyEvent.VK_D);
+            frame.awaitTitle("KEY:d@b", "Shift+Tab did not start at the last field");
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
+            type(robot, KeyEvent.VK_E);
+            frame.awaitTitle("KEY:e@a", "Shift+Tab did not go to the first field");
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
+            frame.awaitTaken(false, frame.before_);
+        });
+    }
+
     @Test
     void ctrlTabLeavesTheBrowser() throws Exception {
         runInFrame(Content.FIELDS, (robot, frame) -> {
