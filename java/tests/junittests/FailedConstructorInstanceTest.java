@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -27,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 // Run in a child JVM that deliberately skips CefApp.startup(). The bug is
 // present if getInstance() returns normally ("GOT_INSTANCE_NO_THROW"); a fixed
 // version surfaces the failure as a thrown error.
+@DisabledOnOs(OS.WINDOWS) // getInstance() loads libjcef itself there, without startup().
 class FailedConstructorInstanceTest {
     @Test
     void getInstanceWithoutStartupSignalsFailure() throws Exception {

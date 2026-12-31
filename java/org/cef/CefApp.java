@@ -12,6 +12,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.io.File;
 import java.io.FilenameFilter;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashSet;
@@ -163,10 +164,6 @@ public class CefApp extends CefAppHandlerAdapter {
         } else if (OS.isLinux()) {
             SystemBootstrap.loadLibrary("cef");
         }
-        if (appHandler_ == null) {
-            appHandler_ = this;
-        }
-
         // Execute on the AWT event dispatching thread.
         try {
             Runnable r = new Runnable() {
@@ -181,8 +178,16 @@ public class CefApp extends CefAppHandlerAdapter {
                 r.run();
             else
                 SwingUtilities.invokeAndWait(r);
-        } catch (Exception e) {
+        } catch (InvocationTargetException e) {
+            // A caller must not get an instance that was not pre-initialized.
+            if (e.getCause() instanceof Error) throw (Error) e.getCause();
+            throw new IllegalStateException("Failed to pre-initialize CefApp", e.getCause());
+        } catch (InterruptedException e) {
             e.printStackTrace();
+        }
+        // Only a usable instance becomes the default handler.
+        if (appHandler_ == null) {
+            appHandler_ = this;
         }
     }
 
@@ -206,7 +211,8 @@ public class CefApp extends CefAppHandlerAdapter {
     /**
      * Get an instance of this class.
      * @return an instance of this class
-     * @throws UnsatisfiedLinkError
+     * @throws UnsatisfiedLinkError if the native libraries are not loaded
+     * @throws IllegalStateException if native pre-initialization fails
      */
     public static synchronized CefApp getInstance() throws UnsatisfiedLinkError {
         return getInstance(null, null);
