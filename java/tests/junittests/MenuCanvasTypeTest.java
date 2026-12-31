@@ -4,12 +4,14 @@
 
 package tests.junittests;
 
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
 import org.cef.callback.CefContextMenuParams;
+import org.cef.callback.CefContextMenuParams.EditStateFlags;
+import org.cef.callback.CefContextMenuParams.MediaStateFlags;
 import org.cef.callback.CefContextMenuParams.MediaType;
 import org.cef.callback.CefContextMenuParams.TypeFlags;
 import org.cef.callback.CefMenuModel;
@@ -25,12 +27,7 @@ import java.awt.event.MouseListener;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
-// Right-clicking a <canvas> must report its media type. In CEF the canvas is
-// a media node: GetTypeFlags() sets CM_TYPEFLAG_MEDIA and GetMediaType()
-// returns CM_MEDIATYPE_CANVAS. The native binding's media-type switch has no
-// case for CM_MEDIATYPE_CANVAS, so it falls through to CM_MEDIATYPE_NONE even
-// though the same params report the node as media. A canvas is therefore
-// reported with no media type at all.
+// Right-clicking a <canvas> must report a media node of type CANVAS.
 @ExtendWith(TestSetupExtension.class)
 class MenuCanvasTypeTest {
     // Right-clicks the page until a menu is requested, then closes the browser.
@@ -101,9 +98,31 @@ class MenuCanvasTypeTest {
         assertTrue((frame.typeFlags_ & TypeFlags.CM_TYPEFLAG_MEDIA) != 0,
                 "canvas was not reported as a media node; typeFlags 0x"
                         + Integer.toHexString(frame.typeFlags_));
-        // ... but its media type must then not be NONE.
-        assertNotEquals(MediaType.CM_MEDIATYPE_NONE, frame.type_,
-                "canvas media node reported media type NONE; typeFlags 0x"
-                        + Integer.toHexString(frame.typeFlags_));
+        assertEquals("CM_MEDIATYPE_CANVAS", frame.type_.name(),
+                "typeFlags 0x" + Integer.toHexString(frame.typeFlags_));
+    }
+
+    // The values of the CEF enums. Read by name, so a missing constant fails here.
+    @Test
+    void constantsMatchCef() throws Exception {
+        assertBits(TypeFlags.class, "CM_TYPEFLAG_", "PAGE", "FRAME", "LINK", "MEDIA", "SELECTION",
+                "EDITABLE");
+        assertBits(MediaStateFlags.class, "CM_MEDIAFLAG_", "IN_ERROR", "PAUSED", "MUTED", "LOOP",
+                "CAN_SAVE", "HAS_AUDIO", "CAN_TOGGLE_CONTROLS", "CONTROLS", "CAN_PRINT",
+                "CAN_ROTATE", "CAN_PICTURE_IN_PICTURE", "PICTURE_IN_PICTURE", "CAN_LOOP");
+        assertBits(EditStateFlags.class, "CM_EDITFLAG_", "CAN_UNDO", "CAN_REDO", "CAN_CUT",
+                "CAN_COPY", "CAN_PASTE", "CAN_DELETE", "CAN_SELECT_ALL", "CAN_TRANSLATE",
+                "CAN_EDIT_RICHLY");
+        for (String name :
+                new String[] {"NONE", "IMAGE", "VIDEO", "AUDIO", "CANVAS", "FILE", "PLUGIN"}) {
+            MediaType.valueOf("CM_MEDIATYPE_" + name);
+        }
+    }
+
+    // Each name is the next bit, starting with the lowest.
+    private static void assertBits(Class<?> cls, String prefix, String... names) throws Exception {
+        for (int bit = 0; bit < names.length; ++bit) {
+            assertEquals(1 << bit, cls.getField(prefix + names[bit]).getInt(null), names[bit]);
+        }
     }
 }
