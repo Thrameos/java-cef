@@ -26,13 +26,19 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.swing.JMenuBar;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.SwingUtilities;
 
 // The Tab key must reach the page in an off-screen browser, as other keys do.
 @ExtendWith(TestSetupExtension.class)
 class OsrTabKeyTest {
     private static final String TEST_URL = "https://osr-tab.test/";
+
+    // What else is in the window.
+    private enum Content { FIELDS, NOTHING, FIELD_OUTSIDE_OF_PANEL }
 
     private static class TabFrame extends TestFrame {
         final BlockingQueue<String> titles_ = new LinkedBlockingQueue<>();
@@ -42,7 +48,7 @@ class OsrTabKeyTest {
         JTextField before_;
         JTextField after_;
 
-        TabFrame(boolean withFields) {
+        TabFrame(Content content) {
             client_.addDisplayHandler(new CefDisplayHandlerAdapter() {
                 @Override
                 public void onTitleChange(CefBrowser browser, String title) {
@@ -61,11 +67,21 @@ class OsrTabKeyTest {
                             + "'KEY:'+e.key+'@'+e.target.id+' focus='+document.hasFocus()+'#'"
                             + "+(++n)</script></body></html>",
                     "text/html");
-            if (withFields) {
+            if (content == Content.FIELDS) {
                 before_ = new JTextField();
                 after_ = new JTextField();
                 getContentPane().add(before_, BorderLayout.NORTH);
                 getContentPane().add(after_, BorderLayout.SOUTH);
+            } else if (content == Content.FIELD_OUTSIDE_OF_PANEL) {
+                // The browser is alone in a panel with a focus traversal policy of its own.
+                JPanel panel = new JPanel(new BorderLayout());
+                panel.setFocusTraversalPolicyProvider(true);
+                panel.setFocusTraversalPolicy(new LayoutFocusTraversalPolicy());
+                setContentPane(panel);
+                after_ = new JTextField();
+                JMenuBar bar = new JMenuBar();
+                bar.add(after_);
+                setJMenuBar(bar);
             }
             createBrowser(TEST_URL, true /* useOSR */);
             toFront();
@@ -127,10 +143,10 @@ class OsrTabKeyTest {
         void run(Robot robot, TabFrame frame) throws Exception;
     }
 
-    private static void runInFrame(boolean withFields, Steps steps) throws Exception {
+    private static void runInFrame(Content content, Steps steps) throws Exception {
         Robot robot = new Robot();
         AtomicReference<TabFrame> frame = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> frame.set(new TabFrame(withFields)));
+        SwingUtilities.invokeAndWait(() -> frame.set(new TabFrame(content)));
         try {
             frame.get().awaitInput(robot);
             steps.run(robot, frame.get());
@@ -142,7 +158,7 @@ class OsrTabKeyTest {
 
     @Test
     void tabMovesThroughThePageAndThenLeavesIt() throws Exception {
-        runInFrame(true, (robot, frame) -> {
+        runInFrame(Content.FIELDS, (robot, frame) -> {
             type(robot, KeyEvent.VK_TAB);
             frame.awaitTitle("KEY:Tab@a", "The page did not get the Tab key");
             type(robot, KeyEvent.VK_B);
@@ -160,7 +176,7 @@ class OsrTabKeyTest {
 
     @Test
     void shiftTabLeavesThePageBackwards() throws Exception {
-        runInFrame(true, (robot, frame) -> {
+        runInFrame(Content.FIELDS, (robot, frame) -> {
             type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
             frame.awaitTaken(false, frame.before_);
         });
@@ -168,7 +184,7 @@ class OsrTabKeyTest {
 
     @Test
     void ctrlTabLeavesTheBrowser() throws Exception {
-        runInFrame(true, (robot, frame) -> {
+        runInFrame(Content.FIELDS, (robot, frame) -> {
             type(robot, KeyEvent.VK_TAB, KeyEvent.VK_CONTROL);
             TabFrame.awaitFocusOwner(frame.after_, "Ctrl+Tab did not leave the browser");
         });
@@ -176,16 +192,25 @@ class OsrTabKeyTest {
 
     @Test
     void ctrlShiftTabLeavesTheBrowserBackwards() throws Exception {
-        runInFrame(true, (robot, frame) -> {
+        runInFrame(Content.FIELDS, (robot, frame) -> {
             type(robot, KeyEvent.VK_TAB, KeyEvent.VK_CONTROL, KeyEvent.VK_SHIFT);
             TabFrame.awaitFocusOwner(frame.before_, "Ctrl+Shift+Tab did not leave the browser");
+        });
+    }
+
+    @Test
+    void tabLeavesAPanelWithItsOwnPolicy() throws Exception {
+        runInFrame(Content.FIELD_OUTSIDE_OF_PANEL, (robot, frame) -> {
+            type(robot, KeyEvent.VK_TAB);
+            type(robot, KeyEvent.VK_TAB);
+            frame.awaitTaken(true, frame.after_);
         });
     }
 
     // With nothing else to take the focus, the page must keep it.
     @Test
     void pageKeepsTheFocusIfNothingElseCanTakeIt() throws Exception {
-        runInFrame(false, (robot, frame) -> {
+        runInFrame(Content.NOTHING, (robot, frame) -> {
             type(robot, KeyEvent.VK_TAB);
             type(robot, KeyEvent.VK_TAB);
             assertEquals(Boolean.TRUE, frame.taken_.poll(60, TimeUnit.SECONDS),
