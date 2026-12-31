@@ -18,11 +18,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-122", ref: "audit/122-r4", prod: "", config: Release, runs: 3, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
-          - {name: "fix-122", ref: "audit/122-r4", prod: "", config: Debug, runs: 2, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
-          - {name: "base-122", ref: "audit/122-r4", prod: "origin/master", config: Release, runs: 2, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
-          - {name: "all-fixes", ref: "future/all-fixes", prod: "", config: Release, runs: 1, suite: "yes", classes: ""}
-          - {name: "all-fixes", ref: "future/all-fixes", prod: "", config: Debug, runs: 1, suite: "yes", classes: ""}
+          - {name: "fix-144", ref: "audit/144-menu-ids", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuIdTest"}
+          - {name: "base-144", ref: "audit/144-menu-ids", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuIdTest"}
+          - {name: "fix-299", ref: "audit/299-canvas-media-type", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuCanvasTypeTest"}
+          - {name: "base-299", ref: "audit/299-canvas-media-type", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuCanvasTypeTest"}
+          - {name: "fix-149", ref: "audit/149-cookie-time", prod: "", config: Release, runs: 2, suite: "no", classes: "CookieTimeTest"}
+          - {name: "base-149", ref: "audit/149-cookie-time", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "CookieTimeTest"}
+          - {name: "fix-263", ref: "audit/263-log-severity-fatal", prod: "", config: Release, runs: 2, suite: "no", classes: "LogSeverityFatalTest"}
+          - {name: "base-263", ref: "audit/263-log-severity-fatal", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "LogSeverityFatalTest"}
+          - {name: "fix-270", ref: "audit/270-drag-operation-every", prod: "", config: Release, runs: 2, suite: "no", classes: "DragOperationEveryTest"}
+          - {name: "base-270", ref: "audit/270-drag-operation-every", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "DragOperationEveryTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
