@@ -7,9 +7,11 @@ package tests.junittests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import org.cef.OS;
 import org.cef.browser.CefBrowser;
 import org.cef.handler.CefDisplayHandlerAdapter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.awt.Component;
@@ -32,8 +34,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
-// A page in an off-screen browser must see which modifier keys are held while
-// something is dragged over it.
+// A page in an off-screen browser must see Ctrl and Shift while something is dragged
+// over it if AWT's action shows that they are held, which it does only on Windows. It
+// must never see a key that may not be held.
 @ExtendWith(TestSetupExtension.class)
 class OsrDragModifiersTest {
     private static final String TEST_URL = "https://osr-drag-modifiers.test/";
@@ -90,8 +93,6 @@ class OsrDragModifiersTest {
         }
     }
 
-    // AWT selects the action from the keys that the user holds: Ctrl is a copy, and
-    // Ctrl with Shift is a link.
     private static class DragEvent extends DropTargetDragEvent {
         DragEvent(DropTarget target, int action, int sourceActions) {
             super(target.getDropTargetContext(), LOCATION, action, sourceActions);
@@ -124,19 +125,22 @@ class OsrDragModifiersTest {
         }
     }
 
+    // On X11, GTK sends the same event for a drag without a key as Java does for Ctrl.
     @Test
-    void ctrlIsSeenInDrag() throws Exception {
-        assertEquals("ctrl=true shift=false", drag(DnDConstants.ACTION_COPY, ALL_ACTIONS));
+    void ctrlIsSeenInCopyOnlyWhereItIsCertain() throws Exception {
+        assertEquals(OS.isWindows() ? "ctrl=true shift=false" : "ctrl=false shift=false",
+                drag(DnDConstants.ACTION_COPY, ALL_ACTIONS));
     }
 
     @Test
-    void ctrlAndShiftAreSeenInDrag() throws Exception {
-        assertEquals("ctrl=true shift=true", drag(DnDConstants.ACTION_LINK, ALL_ACTIONS));
+    void ctrlAndShiftAreSeenInLinkOnlyWhereTheyAreCertain() throws Exception {
+        assertEquals(OS.isWindows() ? "ctrl=true shift=true" : "ctrl=false shift=false",
+                drag(DnDConstants.ACTION_LINK, ALL_ACTIONS));
     }
 
-    // AWT also selects these actions when no key is held: a move if the source can
-    // move, and the only action of a source that has one, as a drag out of this
-    // browser has.
+    // Everywhere, these actions are also selected when no key is held: a move if the
+    // source can move, and the only action of a source that has one, as a drag out of
+    // this browser has.
     @Test
     void noKeyIsSeenInMove() throws Exception {
         assertEquals("ctrl=false shift=false", drag(DnDConstants.ACTION_MOVE, ALL_ACTIONS));
@@ -155,6 +159,7 @@ class OsrDragModifiersTest {
     }
 
     @Test
+    @EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
     void ctrlIsReleasedWhenActionChangesToMove() throws Exception {
         AtomicReference<DragFrame> frame = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> frame.set(new DragFrame()));

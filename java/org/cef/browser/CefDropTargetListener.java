@@ -4,6 +4,7 @@
 
 package org.cef.browser;
 
+import org.cef.OS;
 import org.cef.callback.CefDragData;
 
 import java.awt.datatransfer.DataFlavor;
@@ -53,21 +54,22 @@ class CefDropTargetListener implements DropTargetListener {
     public void dropActionChanged(DropTargetDragEvent event) {
         AssertDragData();
         acceptOperations_ = event.getDropAction();
-        // The native code takes InputEvent masks. AWT reports only the action, so set the
-        // keys only if they must be held for it: without a key, AWT selects a move if the
-        // source can move, and the only action of a source that has one.
+        // AWT reports the action, not the held keys. Only on Windows does AWT select the
+        // action itself, so that some actions need certain keys. Without a key it prefers
+        // a move, then a copy. On X11 the source selects the action, and on macOS Ctrl and
+        // Option both select a copy. Where the keys are not certain, pass none.
         int sourceActions = event.getSourceActions();
         dragModifiers_ = 0;
         switch (acceptOperations_) {
             case DnDConstants.ACTION_LINK:
                 dragOperations_ = CefDragData.DragOperations.DRAG_OPERATION_LINK;
-                if (sourceActions != DnDConstants.ACTION_LINK) {
+                if (OS.isWindows() && (sourceActions & DnDConstants.ACTION_COPY_OR_MOVE) != 0) {
                     dragModifiers_ = InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK;
                 }
                 break;
             case DnDConstants.ACTION_COPY:
                 dragOperations_ = CefDragData.DragOperations.DRAG_OPERATION_COPY;
-                if ((sourceActions & DnDConstants.ACTION_MOVE) != 0) {
+                if (OS.isWindows() && (sourceActions & DnDConstants.ACTION_MOVE) != 0) {
                     dragModifiers_ = InputEvent.CTRL_DOWN_MASK;
                 }
                 break;
