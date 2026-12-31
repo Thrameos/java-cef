@@ -18,16 +18,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-144", ref: "audit/144-menu-ids", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuIdTest"}
-          - {name: "base-144", ref: "audit/144-menu-ids", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuIdTest"}
-          - {name: "fix-299", ref: "audit/299-canvas-media-type", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuCanvasTypeTest"}
-          - {name: "base-299", ref: "audit/299-canvas-media-type", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuCanvasTypeTest"}
-          - {name: "fix-149", ref: "audit/149-cookie-time", prod: "", config: Release, runs: 2, suite: "no", classes: "CookieTimeTest"}
-          - {name: "base-149", ref: "audit/149-cookie-time", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "CookieTimeTest"}
-          - {name: "fix-263", ref: "audit/263-log-severity-fatal", prod: "", config: Release, runs: 2, suite: "no", classes: "LogSeverityFatalTest"}
-          - {name: "base-263", ref: "audit/263-log-severity-fatal", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "LogSeverityFatalTest"}
-          - {name: "fix-270", ref: "audit/270-drag-operation-every", prod: "", config: Release, runs: 2, suite: "no", classes: "DragOperationEveryTest"}
-          - {name: "base-270", ref: "audit/270-drag-operation-every", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "DragOperationEveryTest"}
+          - {name: "fix-105", ref: "audit/105-posix-slash-argument", prod: "", config: Release, runs: 2, suite: "no", classes: "CefAppHandlerAdapterTest"}
+          - {name: "base-105", ref: "audit/105-posix-slash-argument", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "CefAppHandlerAdapterTest"}
+          - {name: "fix-220", ref: "audit/220-remove-scheme-factory", prod: "", config: Release, runs: 2, suite: "no", classes: "RemoveSchemeHandlerFactoryTest"}
+          - {name: "base-220", ref: "audit/220-remove-scheme-factory", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "RemoveSchemeHandlerFactoryTest"}
+          - {name: "fix-246", ref: "audit/246-devtools-listener-removal", prod: "", config: Release, runs: 2, suite: "no", classes: "DevToolsListenerRemovalTest"}
+          - {name: "base-246", ref: "audit/246-devtools-listener-removal", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "DevToolsListenerRemovalTest"}
+          - {name: "fix-284", ref: "audit/284-exec-js-empty", prod: "", config: Debug, runs: 2, suite: "no", classes: "ExecuteJavaScriptEmptyAbortTest"}
+          - {name: "base-284", ref: "audit/284-exec-js-empty", prod: "origin/master", config: Debug, runs: 1, suite: "no", classes: "ExecuteJavaScriptEmptyAbortTest"}
+          - {name: "fix-227", ref: "audit/227-post-data-tostring", prod: "", config: Release, runs: 2, suite: "no", classes: "PostDataToStringTest"}
+          - {name: "base-227", ref: "audit/227-post-data-tostring", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "PostDataToStringTest"}
+          - {name: "fix-290", ref: "audit/290-focus-propertychange-npe", prod: "", config: Release, runs: 2, suite: "no", classes: "FocusPropertyChangeRaceTest"}
+          - {name: "base-290", ref: "audit/290-focus-propertychange-npe", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "FocusPropertyChangeRaceTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
