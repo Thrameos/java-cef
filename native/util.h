@@ -118,9 +118,18 @@ void SetParentSync(CefWindowHandle browserHandle,
                    CriticalWait* waitCond,
                    base::OnceClosure callback);
 
-// Move X input focus from |browserHandle| to its parent window if the browser
-// window or one of its descendants owns focus.
-void ClearBrowserFocus(CefWindowHandle browserHandle);
+// Returns None unless the browser window or one of its descendants owns X input
+// focus. Otherwise returns the window that gets it from ClearBrowserFocus():
+// the browser's parent or, if |activateAwt| is true, the window that makes the
+// AWT window active. AWT drops the keys that its other windows get. So with
+// |activateAwt| this also covers an earlier blur that left the focus on the
+// parent.
+CefWindowHandle GetFocusReturnWindow(CefWindowHandle browserHandle,
+                                     bool activateAwt);
+void ClearBrowserFocus(CefWindowHandle browserHandle, bool activateAwt);
+
+// True while JCEF calls CefBrowserHost::SetFocus(true). UI thread only.
+extern bool g_setting_focus;
 #endif
 
 // Set the window bounds for |browserHandle|.

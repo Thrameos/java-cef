@@ -5,7 +5,10 @@
 #include "util.h"
 
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #undef Success
+
+#include <cstring>
 
 #include "include/base/cef_callback.h"
 
@@ -38,7 +41,21 @@ void X_XSync(bool discard) {
   XSync(xdisplay, discard);
 }
 
+// AWT gives the X focus to a hidden child of its top-level window.
+bool IsAwtFocusWindow(::Display* xdisplay, ::Window window) {
+  XClassHint hint = {};
+  if (!XGetClassHint(xdisplay, window, &hint))
+    return false;
+  const bool result =
+      hint.res_name && !strcmp(hint.res_name, "Focus-Proxy-Window");
+  XFree(hint.res_name);
+  XFree(hint.res_class);
+  return result;
+}
+
 }  // namespace
+
+bool g_setting_focus = false;
 
 // This function is called by LifeSpanHandler::OnAfterCreated().
 void AddCefBrowser(CefRefPtr<CefBrowser> browser) {
@@ -83,16 +100,19 @@ void SetParentSync(CefWindowHandle browserHandle,
   std::move(callback).Run();
 }
 
-void ClearBrowserFocus(CefWindowHandle browserHandle) {
+CefWindowHandle GetFocusReturnWindow(CefWindowHandle browserHandle,
+                                     bool activateAwt) {
   if (browserHandle == kNullWindowHandle)
-    return;
+    return None;
   ::Display* xdisplay = (::Display*)TempWindow::GetDisplay();
   ::Window focused = None;
   int revert_to = RevertToParent;
   XGetInputFocus(xdisplay, &focused, &revert_to);
 
-  // Find whether |focused| is inside the browser and the browser's parent.
-  ::Window parent = None;
+  // Find whether |focused| is inside the browser, the browser's parent and, if
+  // wanted, the AWT focus window next to one of the browser's ancestors.
+  ::Window target = None;
+  bool done = false;
   for (::Window current = focused; current != None && current != PointerRoot;) {
     ::Window root = None, current_parent = None;
     ::Window* children = nullptr;
@@ -101,22 +121,36 @@ void ClearBrowserFocus(CefWindowHandle browserHandle) {
                     &count)) {
       break;
     }
+    for (unsigned int i = 0; activateAwt && !done && i < count; ++i) {
+      if (target == None && children[i] == browserHandle) {
+        // An earlier blur gave the focus to the browser's parent.
+        target = current;
+      } else if (target != None && IsAwtFocusWindow(xdisplay, children[i])) {
+        target = children[i];
+        done = true;
+      }
+    }
     if (children)
       XFree(children);
     if (current == browserHandle) {
-      parent = current_parent;
-      break;
+      target = current_parent;
+      done = !activateAwt;
     }
-    if (current == root)
+    if (done || current == root)
       break;
     current = current_parent;
   }
+  return target;
+}
 
+void ClearBrowserFocus(CefWindowHandle browserHandle, bool activateAwt) {
   // CEF ignores SetFocus(false) for windowed browsers. If this browser owns X
-  // focus, give it back to the AWT parent so AWT receives keyboard input.
-  if (parent == None)
+  // focus, give it back to AWT so AWT receives keyboard input.
+  const ::Window target = GetFocusReturnWindow(browserHandle, activateAwt);
+  if (target == None)
     return;
-  XSetInputFocus(xdisplay, parent, RevertToParent, CurrentTime);
+  ::Display* xdisplay = (::Display*)TempWindow::GetDisplay();
+  XSetInputFocus(xdisplay, target, RevertToParent, CurrentTime);
 
   XFlush(xdisplay);
 }

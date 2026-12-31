@@ -49,6 +49,9 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
     private boolean closeAllowed_ = false;
     private volatile boolean isClosed_ = false;
     private volatile boolean isClosing_ = false;
+    // Whether AWT gives this browser the focus when its window becomes active. Read by
+    // N_SetFocus.
+    protected volatile boolean isAwtFocusOwner_ = false;
     private final CefBrowserSettings settings_;
 
     protected CefBrowser_N(CefClient client, String url, CefRequestContext context,
