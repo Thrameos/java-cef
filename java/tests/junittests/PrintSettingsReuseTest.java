@@ -25,6 +25,8 @@ import org.cef.handler.CefLoadHandlerAdapter;
 import org.cef.handler.CefPrintHandlerAdapter;
 import org.cef.misc.CefPrintSettings;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.Dimension;
 import java.awt.Rectangle;
@@ -40,23 +42,87 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
-// The settings object that onPrintSettings() gets belongs to CEF. Passing it to the callback of
-// another dialog inside onPrintSettings() must not crash the JVM.
-class PrintSettingsCallbackObjectTest {
+// Using one CefPrintSettings object for two print jobs must not crash the JVM.
+@EnabledOnOs(OS.LINUX) // CEF only uses CefPrintHandler there.
+class PrintSettingsReuseTest {
+    // The second Continue() is rejected, and the callback still works after that.
     @Test
-    void settingsOfCallbackUsed() throws Exception {
-        assertTrue(runChild("callback").contains("RESULT finished"), "Printing did not finish");
+    void sameSettingsTwice() throws Exception {
+        String output = runChild("same");
+        assertTrue(output.contains("rejected: Print settings"), "The settings were not rejected");
+        assertTrue(output.contains("RESULT printed"), "The second job did not finish");
     }
 
-    // Control: the same with settings of the application.
+    // A handler that does not catch the exception cancels the second job.
     @Test
-    void ownSettingsUsed() throws Exception {
-        assertTrue(runChild("own").contains("RESULT finished"), "Printing did not finish");
+    void sameSettingsTwiceNotCaught() throws Exception {
+        assertTrue(runChild("uncaught").contains("RESULT not printed"), "The job did not end");
+    }
+
+    // CEF has not yet taken the settings of the first job when they are used again.
+    @Test
+    void sameSettingsForTwoDialogs() throws Exception {
+        String output = runChild("dialogs");
+        assertTrue(output.contains("rejected: Print settings"), "The settings were not rejected");
+        assertTrue(output.contains("RESULT printed"), "The second job did not finish");
+    }
+
+    // Two threads continue at the same moment. Only one of them can use the settings.
+    @Test
+    void sameSettingsOnTwoThreads() throws Exception {
+        String output = runChild("threads");
+        assertTrue(output.contains("RESULT printed"), "The jobs did not finish");
+        assertEquals(Child.ROUNDS, output.split("rejected: Print settings", -1).length - 1);
+    }
+
+    // The settings can be used and disposed at the same moment.
+    @Test
+    void disposeWhileUsed() throws Exception {
+        assertTrue(runChild("dispose").contains("RESULT disposed"), "The calls did not finish");
+    }
+
+    // The callback and the settings do nothing after Continue().
+    @Test
+    void continueTwice() throws Exception {
+        assertTrue(runChild("twice").contains("RESULT printed"), "The second job did not finish");
+    }
+
+    // The settings of onPrintSettings() belong to CEF. The dialog of another page must not take
+    // them during the call.
+    @Test
+    void settingsOfCef() throws Exception {
+        String output = runChild("cef");
+        assertTrue(output.contains("rejected: Print settings belong to CEF"), "Not rejected");
+        assertTrue(output.contains("RESULT printed"), "The jobs did not finish");
+    }
+
+    // The same, but another thread continues the dialog during onPrintSettings().
+    @Test
+    void settingsOfCefOnThread() throws Exception {
+        String output = runChild("cef-thread");
+        assertTrue(output.contains("rejected: Print settings belong to CEF"), "Not rejected");
+        assertTrue(output.contains("RESULT printed"), "The jobs did not finish");
+    }
+
+    // Control: null settings cancel the job without an exception.
+    @Test
+    void nullSettings() throws Exception {
+        String output = runChild("null");
+        assertTrue(output.contains("null accepted"), "Null settings were rejected");
+        assertTrue(output.contains("RESULT not printed"), "The job did not end");
+    }
+
+    // Control: create the settings again for the second job.
+    @Test
+    void newSettingsEachTime() throws Exception {
+        assertTrue(runChild("new").contains("RESULT printed"), "The second job did not finish");
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -130,9 +196,12 @@ class PrintSettingsCallbackObjectTest {
     // Child process entry point. CefApp is a per-process singleton, so each
     // scenario needs its own JVM.
     public static class Child {
-        private static final CountDownLatch done_ = new CountDownLatch(2);
+        static final int ROUNDS = 5;
+
+        private static final CountDownLatch done_ = new CountDownLatch(1);
         private static final CountDownLatch terminated_ = new CountDownLatch(1);
         private static CountDownLatch closed_;
+        private static String result_;
 
         public static void main(String[] args) throws Exception {
             startWatchdog();
@@ -149,8 +218,13 @@ class PrintSettingsCallbackObjectTest {
             settings.windowless_rendering_enabled = true;
             settings.root_cache_path = args[1];
             CefApp.getInstance(settings);
-            run(args[0]);
-            done_.await();
+            if (args[0].equals("dispose")) {
+                CefApp.getInstance().createClient();
+                useAndDispose();
+            } else {
+                run(args[0]);
+                done_.await();
+            }
             // Shut CEF down, so that an abort at the end of the process is noticed.
             closed_ = new CountDownLatch(browsers_.size());
             SwingUtilities.invokeAndWait(() -> {
@@ -163,38 +237,116 @@ class PrintSettingsCallbackObjectTest {
                 CefApp.getInstance().dispose();
             });
             terminated_.await();
-            System.out.println("RESULT finished");
+            System.out.println("RESULT " + result_);
             System.out.flush();
             Runtime.getRuntime().halt(0);
         }
 
+        // Another thread changes the settings while this one disposes them.
+        private static void useAndDispose() throws Exception {
+            CyclicBarrier start = new CyclicBarrier(2);
+            CyclicBarrier end = new CyclicBarrier(2);
+            CefPrintSettings[] settings = new CefPrintSettings[1];
+            Thread user = new Thread(() -> {
+                try {
+                    for (int i = 0; i < 20000; ++i) {
+                        start.await();
+                        for (int copies = 1; copies < 20; ++copies) settings[0].setCopies(copies);
+                        end.await();
+                    }
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            user.start();
+            for (int i = 0; i < 20000; ++i) {
+                settings[0] = CefPrintSettings.create();
+                start.await();
+                settings[0].dispose();
+                end.await();
+            }
+            user.join();
+            finish("disposed");
+        }
+
         private static final List<CefBrowser> browsers_ = new ArrayList<>();
+        private static CefPrintSettings settings_;
+        private static int jobs_ = 0;
         private static CefPrintDialogCallback waiting_;
 
         private static void run(String mode) throws Exception {
             CefClient client = CefApp.getInstance().createClient();
+            settings_ = createSettings();
             client.addPrintHandler(new CefPrintHandlerAdapter() {
+                private int printed_ = 0;
+
                 @Override
                 public void onPrintSettings(
                         CefBrowser browser, CefPrintSettings settings, boolean getDefaults) {
                     setPage(settings);
-                    if (waiting_ == null) return;
-                    System.out.println("continuing the first dialog");
-                    System.out.flush();
-                    waiting_.Continue(mode.equals("own") ? createSettings() : settings);
+                    if (!mode.startsWith("cef") || waiting_ == null) return;
+                    // The dialog of the first page is still open.
+                    CefPrintDialogCallback first = waiting_;
                     waiting_ = null;
+                    settings_ = settings;
+                    if (mode.equals("cef-thread"))
+                        runOnThreads(() -> continuePrinting(first));
+                    else
+                        continuePrinting(first);
+                    settings_ = createSettings();
                 }
 
                 @Override
                 public boolean onPrintDialog(
                         CefBrowser browser, boolean hasSelection, CefPrintDialogCallback callback) {
-                    System.out.println("onPrintDialog");
-                    if (browsers_.size() == 1) {
+                    if (mode.matches("new|twice")) settings_ = createSettings();
+                    System.out.println("onPrintDialog, settings valid: " + settings_.isValid());
+                    System.out.flush();
+                    if (mode.equals("null")) {
+                        callback.Continue(null);
+                        System.out.println("null accepted");
+                    } else if (mode.equals("uncaught")) {
+                        callback.Continue(settings_);
+                    } else if (mode.startsWith("cef") && browsers_.size() == 1) {
                         // Leave this dialog open and print a second page.
                         waiting_ = callback;
                         SwingUtilities.invokeLater(() -> createBrowser(client));
+                    } else if (mode.equals("dialogs") || mode.equals("threads")) {
+                        if (waiting_ == null) {
+                            // Leave this dialog open and show a second one.
+                            waiting_ = callback;
+                            if (browsers_.size() == 1)
+                                SwingUtilities.invokeLater(() -> createBrowser(client));
+                        } else {
+                            CefPrintDialogCallback first = waiting_;
+                            waiting_ = null;
+                            settings_ = createSettings();
+                            if (mode.equals("threads")) {
+                                AtomicInteger started = new AtomicInteger();
+                                runOnThreads(
+                                        ()
+                                                -> {
+                                            startTogether(started);
+                                            continuePrinting(first);
+                                        },
+                                        () -> {
+                                            startTogether(started);
+                                            continuePrinting(callback);
+                                        });
+                            } else {
+                                runOnThreads(() -> {
+                                    continuePrinting(first);
+                                    continuePrinting(callback);
+                                });
+                            }
+                        }
                     } else {
-                        callback.cancel();
+                        continuePrinting(callback);
+                    }
+                    if (mode.equals("twice")) {
+                        callback.Continue(settings_);
+                        callback.Continue(null);
+                        settings_.setCopies(2);
                     }
                     return true;
                 }
@@ -203,14 +355,23 @@ class PrintSettingsCallbackObjectTest {
                 public boolean onPrintJob(CefBrowser browser, String documentName,
                         String pdfFilePath, CefPrintJobCallback callback) {
                     System.out.println("onPrintJob");
+                    ++printed_;
                     callback.Continue();
                     return true;
                 }
 
                 @Override
                 public void onPrintReset(CefBrowser browser) {
-                    System.out.println("onPrintReset");
-                    done_.countDown();
+                    System.out.println("onPrintReset, printed: " + printed_);
+                    boolean twoDialogs = mode.matches("dialogs|threads|cef|cef-thread");
+                    if (printed_ < ++jobs_)
+                        finish("not printed");
+                    else if (jobs_ == (mode.equals("threads") ? 2 * ROUNDS : 2))
+                        finish("printed");
+                    else if (!twoDialogs)
+                        SwingUtilities.invokeLater(browser::print);
+                    else if (jobs_ % 2 == 0)
+                        SwingUtilities.invokeLater(() -> browsers_.forEach(CefBrowser::print));
                 }
             });
             client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
@@ -237,6 +398,34 @@ class PrintSettingsCallbackObjectTest {
             window.setVisible(true);
         }
 
+        private static void continuePrinting(CefPrintDialogCallback callback) {
+            try {
+                callback.Continue(settings_);
+            } catch (IllegalArgumentException e) {
+                System.out.println("rejected: " + e.getMessage());
+                callback.Continue(createSettings());
+            }
+        }
+
+        // Spins until two threads are here, so that they go on as close together as possible.
+        private static void startTogether(AtomicInteger started) {
+            started.incrementAndGet();
+            while (started.get() < 2) Thread.yield();
+        }
+
+        // The UI thread waits until |code| has run on other threads, so CEF handles the calls
+        // of |code| later.
+        private static void runOnThreads(Runnable... code) {
+            List<Thread> threads = new ArrayList<>();
+            for (Runnable part : code) threads.add(new Thread(part));
+            threads.forEach(Thread::start);
+            try {
+                for (Thread thread : threads) thread.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         private static CefPrintSettings createSettings() {
             CefPrintSettings settings = CefPrintSettings.create();
             setPage(settings);
@@ -248,6 +437,11 @@ class PrintSettingsCallbackObjectTest {
             settings.setDPI(300);
             settings.setPrinterPrintableArea(
                     new Dimension(2480, 3508), new Rectangle(100, 100, 2280, 3308), false);
+        }
+
+        private static void finish(String result) {
+            result_ = result;
+            done_.countDown();
         }
 
         // Ends a child that hangs, after showing which locks its threads hold.
