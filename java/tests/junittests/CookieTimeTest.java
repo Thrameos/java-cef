@@ -26,6 +26,8 @@ import java.util.concurrent.TimeUnit;
 @ExtendWith(TestSetupExtension.class)
 class CookieTimeTest {
     private static final String URL = "https://cookie-time.test/";
+    // The store may still have the cookies of an earlier run.
+    private static final String RUN = "-" + System.currentTimeMillis();
 
     private static Date storeAndRead(String name, Date expires) throws InterruptedException {
         return store(name, expires).expires;
@@ -60,7 +62,7 @@ class CookieTimeTest {
     @Test
     void fullSecondIsKept() throws InterruptedException {
         long time = tomorrow();
-        assertEquals(time, storeAndRead("full", new Date(time)).getTime());
+        assertEquals(time, storeAndRead("full" + RUN, new Date(time)).getTime());
     }
 
     @Test
@@ -68,20 +70,21 @@ class CookieTimeTest {
         // Several values, because rounding a double fails only for some of them.
         for (int millis : new int[] {1, 7, 500, 789, 999}) {
             long time = tomorrow() + millis;
-            assertEquals(time, storeAndRead("millis" + millis, new Date(time)).getTime());
+            assertEquals(time, storeAndRead("millis" + millis + RUN, new Date(time)).getTime());
         }
     }
 
     // An expiry date before 1970, not at a full second, is in the past too.
     @Test
     void pastExpiryRemovesCookie() throws Exception {
-        store("gone", new Date(tomorrow()));
+        String gone = "gone" + RUN;
+        store(gone, new Date(tomorrow()));
         CefCookieManager manager = CefCookieManager.getGlobalManager();
         Date now = new Date();
         manager.setCookie(URL,
-                new CefCookie("gone", "1", "", "/", false, false, now, now, true, new Date(-1500)));
+                new CefCookie(gone, "1", "", "/", false, false, now, now, true, new Date(-1500)));
         // The store works in order, so the removal is done when this one is there.
-        store("marker", new Date(tomorrow()));
+        store("marker" + RUN, new Date(tomorrow()));
 
         List<String> names = new ArrayList<>();
         CompletableFuture<Void> done = new CompletableFuture<>();
@@ -91,6 +94,6 @@ class CookieTimeTest {
             return true;
         }));
         done.get(60, TimeUnit.SECONDS);
-        assertFalse(names.contains("gone"), names.toString());
+        assertFalse(names.contains(gone), names.toString());
     }
 }
