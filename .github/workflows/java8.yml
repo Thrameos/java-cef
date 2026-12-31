@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - {name: "master", ref: "master"}
-          - {name: "softballs", ref: "future/softballs"}
+          - {name: "softballs", ref: "ci/java8-tests"}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,4 +54,7 @@ jobs:
           DISPLAY=:99 icewm &
           dbus-launch --sh-syntax | sed -n "s/^\(DBUS_SESSION_BUS_ADDRESS\)='\(.*\)';$/\1=\2/p" >> "$GITHUB_ENV"
       - name: Full suite
-        run: timeout 1800 tools/run_tests.sh linux64 Release
+        run: |
+          export LD_LIBRARY_PATH=$JAVA_HOME/jre/lib/amd64:$JAVA_HOME/jre/lib/amd64/server
+          java -XX:+IgnoreUnrecognizedVMOptions --add-exports=java.desktop/sun.awt=ALL-UNNAMED -version
+          timeout 1500 tools/run_tests.sh linux64 Release
