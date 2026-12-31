@@ -4,6 +4,7 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.network.CefPostDataElement;
@@ -51,5 +52,34 @@ class PostDataToStringTest {
     @Test
     void binaryIsLinear() {
         checkGrowth(null);
+    }
+
+    private static String toString(byte[] data, String mimeType) {
+        CefPostDataElement element = CefPostDataElement.create();
+        element.setToBytes(data.length, data);
+        String text = element.toString(mimeType);
+        element.dispose();
+        return text;
+    }
+
+    @Test
+    void textBodyText() {
+        assertEquals(
+                "    Content-Length: 5\n\n    hello\n", toString("hello".getBytes(), "text/plain"));
+    }
+
+    // 43 bytes, to have a second line and bytes above 0x7F.
+    @Test
+    void binaryBodyText() {
+        byte[] data = new byte[43];
+        for (int i = 0; i < 40; ++i) data[i] = (byte) i;
+        data[40] = 0x7F;
+        data[41] = (byte) 0x80;
+        data[42] = (byte) 0xFF;
+        assertEquals("    Content-Length: 43\n"
+                        + "\n    00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 "
+                        + "14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 20 21 22 23 24 25 26 27 "
+                        + "\n    7F 80 FF \n",
+                toString(data, null));
     }
 }
