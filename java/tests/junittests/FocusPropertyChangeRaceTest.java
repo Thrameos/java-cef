@@ -18,71 +18,52 @@ import java.beans.PropertyChangeListener;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 
-// G153: CefClient's KeyboardFocusManager property listener reads the volatile
-// field focusedBrowser_ several times without snapshotting it:
-//
-//   if (focusedBrowser_ != null) {
-//       Component browserUI = focusedBrowser_.getUIComponent();   // read again
-//       ...
-//       focusedBrowser_.setFocus(false);                          // read again
-//       focusedBrowser_ = null;
-//   }
-//
-// Another thread (onGotFocus/onTakeFocus) may set focusedBrowser_ = null between
-// the null check and a later read, so a read dereferences null -> NPE thrown
-// inside AWT's property-change dispatch.
-//
-// This test drives the exact interleaving deterministically: the browser's
-// getUIComponent() clears focusedBrowser_ (standing in for the concurrent
-// onTakeFocus) so that the subsequent focusedBrowser_.setFocus() read sees null.
-// A fix that snapshots focusedBrowser_ into a local makes this pass.
+// CefClient's keyboard focus listener reads focusedBrowser_ once, so another
+// thread can clear the field while the listener runs.
 @ExtendWith(TestSetupExtension.class)
 class FocusPropertyChangeRaceTest {
     @Test
     void propertyChangeSurvivesConcurrentClear() throws Exception {
         CefClient client = CefApp.getInstance().createClient();
         try {
-            Field fcb = CefClient.class.getDeclaredField("focusedBrowser_");
-            fcb.setAccessible(true);
-            Field fpcl = CefClient.class.getDeclaredField("propertyChangeListener");
-            fpcl.setAccessible(true);
-            PropertyChangeListener pcl = (PropertyChangeListener) fpcl.get(client);
+            Field focused = CefClient.class.getDeclaredField("focusedBrowser_");
+            focused.setAccessible(true);
+            Field listener = CefClient.class.getDeclaredField("propertyChangeListener");
+            listener.setAccessible(true);
+            PropertyChangeListener pcl = (PropertyChangeListener) listener.get(client);
 
             final Canvas canvas = new Canvas();
 
-            CefBrowser browser = (CefBrowser) Proxy.newProxyInstance(
-                    CefBrowser.class.getClassLoader(), new Class<?>[] {CefBrowser.class},
-                    (proxy, method, args) -> {
-                        if (method.getName().equals("getUIComponent")) {
-                            // Model a concurrent onTakeFocus()/onGotFocus() clearing the
-                            // field between the null check and the later re-read.
-                            fcb.set(client, null);
-                            return canvas;
-                        }
-                        return null;
-                    });
+            CefBrowser browser =
+                    (CefBrowser) Proxy.newProxyInstance(CefBrowser.class.getClassLoader(),
+                            new Class<?>[] {CefBrowser.class}, (proxy, method, args) -> {
+                                if (method.getName().equals("getUIComponent")) {
+                                    // Another thread clears the field, as onTakeFocus() does.
+                                    focused.set(client, null);
+                                    return canvas;
+                                }
+                                return null;
+                            });
 
-            fcb.set(client, browser);
+            focused.set(client, browser);
 
-            // oldValue == canvas so isPartOf() is true; newValue non-null so the
-            // Linux "focus deactivated" early-return is not taken.
+            // Focus moves from the browser to another component.
             PropertyChangeEvent evt =
                     new PropertyChangeEvent(client, "focusOwner", canvas, new Object());
 
-            // BUG: NullPointerException from focusedBrowser_.setFocus(false).
             assertDoesNotThrow(() -> pcl.propertyChange(evt));
         } finally {
-            fpclReset(client);
+            clearFocusedBrowser(client);
             client.dispose();
         }
     }
 
-    // Make sure a half-set focusedBrowser_ does not confuse dispose().
-    private static void fpclReset(CefClient client) {
+    // dispose() must not see the fake browser.
+    private static void clearFocusedBrowser(CefClient client) {
         try {
-            Field fcb = CefClient.class.getDeclaredField("focusedBrowser_");
-            fcb.setAccessible(true);
-            fcb.set(client, null);
+            Field focused = CefClient.class.getDeclaredField("focusedBrowser_");
+            focused.setAccessible(true);
+            focused.set(client, null);
         } catch (Exception ignored) {
         }
     }
