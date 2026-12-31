@@ -23,11 +23,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.SwingUtilities;
 
-// A mouse press or release with click count 0, which java.awt.event.MouseEvent
-// allows, must reach the page. CEF requires a count of at least 1: a Debug build
-// aborts on 0, and with it the test run.
+// A mouse press or release must reach the page with any click count that AWT
+// reports. CEF accepts 1 to 3: a Debug build aborts on others, and with it the test
+// run.
 @ExtendWith(TestSetupExtension.class)
-class MouseClickCountZeroAbortTest {
+class MouseClickCountTest {
     private static final String TEST_URL = "https://click-count.test/";
 
     private static class ClickFrame extends TestFrame {
@@ -100,7 +100,7 @@ class MouseClickCountZeroAbortTest {
     }
 
     @Test
-    void zeroClickCountDoesNotAbortProcess() throws Exception {
+    void clickCountOutsideOneToThreeReachesThePage() throws Exception {
         AtomicReference<ClickFrame> frame = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> frame.set(new ClickFrame()));
         try {
@@ -110,6 +110,8 @@ class MouseClickCountZeroAbortTest {
             frame.get().click(1, 0, "DOWN3:1", "UP4:1");
             // A triple click keeps its count.
             frame.get().click(3, 3, "DOWN5:3", "UP6:3");
+            // AWT goes on counting after a triple click.
+            frame.get().click(4, 4, "DOWN7:3", "UP8:3");
         } finally {
             SwingUtilities.invokeLater(() -> frame.get().terminateTest());
             frame.get().awaitCompletion();
