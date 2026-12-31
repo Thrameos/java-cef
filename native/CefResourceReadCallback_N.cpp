@@ -40,11 +40,9 @@ Java_org_cef_callback_CefResourceReadCallback_1N_N_1Continue(
   }
 
   if (bytes_read > 0) {
-    jsize max_bytes = env->GetArrayLength(javaBuffer);
     jbyte* jbyte = env->GetByteArrayElements(javaBuffer, nullptr);
     if (jbyte) {
-      memmove(data_out, jbyte,
-              (bytes_read < max_bytes ? bytes_read : max_bytes));
+      memmove(data_out, jbyte, bytes_read);
       env->ReleaseByteArrayElements(javaBuffer, jbyte, JNI_ABORT);
     }
   }

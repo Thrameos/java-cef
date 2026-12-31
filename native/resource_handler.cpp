@@ -164,8 +164,7 @@ bool ResourceHandler::Read(void* data_out,
   if (bytes_read > 0) {
     jbyte* jbyte = env->GetByteArrayElements(jbytes, nullptr);
     if (jbyte) {
-      memmove(data_out, jbyte,
-              (bytes_read < bytes_to_read ? bytes_read : bytes_to_read));
+      memmove(data_out, jbyte, bytes_read);
       env->ReleaseByteArrayElements(jbytes, jbyte, JNI_ABORT);
     }
   }
