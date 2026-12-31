@@ -18,16 +18,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-144", ref: "audit/144-menu-ids", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuIdTest"}
-          - {name: "base-144", ref: "audit/144-menu-ids", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuIdTest"}
-          - {name: "fix-299", ref: "audit/299-canvas-media-type", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuCanvasTypeTest"}
-          - {name: "base-299", ref: "audit/299-canvas-media-type", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuCanvasTypeTest"}
-          - {name: "fix-149", ref: "audit/149-cookie-time", prod: "", config: Release, runs: 2, suite: "no", classes: "CookieTimeTest"}
-          - {name: "base-149", ref: "audit/149-cookie-time", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "CookieTimeTest"}
-          - {name: "fix-263", ref: "audit/263-log-severity-fatal", prod: "", config: Release, runs: 2, suite: "no", classes: "LogSeverityFatalTest"}
-          - {name: "base-263", ref: "audit/263-log-severity-fatal", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "LogSeverityFatalTest"}
-          - {name: "fix-270", ref: "audit/270-drag-operation-every", prod: "", config: Release, runs: 2, suite: "no", classes: "DragOperationEveryTest"}
-          - {name: "base-270", ref: "audit/270-drag-operation-every", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "DragOperationEveryTest"}
+          - {name: "softballs", ref: "future/softballs", prod: "", config: Release, runs: 1, suite: "yes", classes: ""}
+          - {name: "fix-148", ref: "audit/148-request-set-headers", prod: "", config: Release, runs: 2, suite: "no", classes: "RequestSetTest"}
+          - {name: "base-148", ref: "audit/148-request-set-headers", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "RequestSetTest"}
+          - {name: "fix-208", ref: "audit/208-read-exception", prod: "", config: Release, runs: 2, suite: "no", classes: "ResourceHandlerExceptionTest"}
+          - {name: "base-208", ref: "audit/208-read-exception", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "ResourceHandlerExceptionTest"}
+          - {name: "fix-226", ref: "audit/226-read-count", prod: "", config: Release, runs: 2, suite: "no", classes: "ReadCountTest"}
+          - {name: "base-226", ref: "audit/226-read-count", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "ReadCountTest"}
+          - {name: "fix-221", ref: "audit/221-large-download-progress", prod: "", config: Release, runs: 2, suite: "no", classes: "LargeDownloadProgressTest"}
+          - {name: "base-221", ref: "audit/221-large-download-progress", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "LargeDownloadProgressTest"}
+          - {name: "fix-251", ref: "audit/251-quick-removal", prod: "", config: Release, runs: 2, suite: "no", classes: "WindowedQuickRemovalTest"}
+          - {name: "base-251", ref: "audit/251-quick-removal", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "WindowedQuickRemovalTest"}
+          - {name: "fix-264", ref: "audit/264-empty-switch-value", prod: "", config: Release, runs: 2, suite: "no", classes: "EmptySwitchValueTest"}
+          - {name: "base-264", ref: "audit/264-empty-switch-value", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "EmptySwitchValueTest"}
+          - {name: "fix-293", ref: "audit/293-screenshot-before-shown", prod: "", config: Release, runs: 2, suite: "no", classes: "ScreenshotBeforeShownTest"}
+          - {name: "base-293", ref: "audit/293-screenshot-before-shown", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "ScreenshotBeforeShownTest"}
+          - {name: "fix-280", ref: "audit/280-read-only-setters", prod: "", config: Debug, runs: 2, suite: "no", classes: "ReadOnlyObjectSetterTest"}
+          - {name: "base-280", ref: "audit/280-read-only-setters", prod: "origin/master", config: Debug, runs: 1, suite: "no", classes: "ReadOnlyObjectSetterTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
