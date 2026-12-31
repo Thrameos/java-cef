@@ -5,135 +5,114 @@
 package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
-import org.cef.CefApp;
-import org.cef.CefClient;
-import org.cef.CefSettings;
 import org.cef.browser.CefBrowser;
-import org.cef.handler.CefLoadHandlerAdapter;
+import org.cef.handler.CefDisplayHandlerAdapter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
-import java.awt.Canvas;
 import java.awt.event.MouseEvent;
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.InputStreamReader;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
-// G174: CefBrowser_N.N_SendMouseEvent forwards MouseEvent.getClickCount()
-// straight into CefBrowserHost::SendMouseClickEvent, which has
-// DCHECK_GE(clickCount, 1). A synthetic MOUSE_PRESSED with click count 0 (which
-// java.awt.event.MouseEvent allows) therefore aborts a Debug build. JCEF should
-// clamp/ignore a click count below 1.
-//
-// The abort kills the JVM, so the call is made in a forked child JVM; the parent
-// checks whether the child survived. The child uses whichever CEF libraries the
-// harness configured, so this reproduces only against the Debug libraries.
+import javax.swing.SwingUtilities;
+
+// A mouse press or release with click count 0, which java.awt.event.MouseEvent
+// allows, must reach the page. CEF requires a count of at least 1: a Debug build
+// aborts on 0, and with it the test run.
+@ExtendWith(TestSetupExtension.class)
 class MouseClickCountZeroAbortTest {
-    private static final String READY = "REPRO_CHILD_READY";
-    private static final String DONE = "REPRO_CHILD_DONE";
+    private static final String TEST_URL = "https://click-count.test/";
+
+    private static class ClickFrame extends TestFrame {
+        final BlockingQueue<String> titles_ = new LinkedBlockingQueue<>();
+
+        ClickFrame() {
+            client_.addDisplayHandler(new CefDisplayHandlerAdapter() {
+                @Override
+                public void onTitleChange(CefBrowser browser, String title) {
+                    titles_.add(title);
+                }
+            });
+            addResource(TEST_URL,
+                    "<html><head><title>READY</title></head><body style='height:500px'><script>"
+                            + "let n=0;onmousemove=()=>document.title='MOVE';"
+                            + "onmousedown=e=>document.title='DOWN'+(++n)+':'+e.detail;"
+                            + "onmouseup=e=>document.title='UP'+(++n)+':'+e.detail"
+                            + "</script></body></html>",
+                    "text/html");
+            createBrowser(TEST_URL, true /* useOSR */);
+        }
+
+        void awaitTitle(String expected) throws InterruptedException {
+            List<String> seen = new ArrayList<>();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            for (;;) {
+                String title = titles_.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+                if (expected.equals(title)) return;
+                if (title == null) break;
+                seen.add(title);
+            }
+            fail("The page did not report " + expected + ", titles: " + seen);
+        }
+
+        // Calls sendMouseEvent(), which the mouse listener of the browser component calls.
+        // It is not visible here.
+        void send(int id, int clickCount) throws Exception {
+            MouseEvent event = new MouseEvent(browser_.getUIComponent(), id,
+                    System.currentTimeMillis(), 0, 100, 100, clickCount, false,
+                    id == MouseEvent.MOUSE_MOVED ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1);
+            for (Class<?> c = browser_.getClass(); c != null; c = c.getSuperclass()) {
+                for (Method method : c.getDeclaredMethods()) {
+                    if (method.getName().equals("sendMouseEvent")) {
+                        method.setAccessible(true);
+                        method.invoke(browser_, event);
+                        return;
+                    }
+                }
+            }
+            fail("No sendMouseEvent()");
+        }
+
+        // Input is ignored until the page has been drawn.
+        void awaitInput() throws Exception {
+            awaitTitle("READY");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (!titles_.contains("MOVE")) {
+                assertTrue(System.nanoTime() < deadline, "The page did not get the mouse");
+                send(MouseEvent.MOUSE_MOVED, 0);
+                Thread.sleep(50);
+            }
+        }
+
+        void click(int pressCount, int releaseCount, String down, String up) throws Exception {
+            send(MouseEvent.MOUSE_PRESSED, pressCount);
+            awaitTitle(down);
+            send(MouseEvent.MOUSE_RELEASED, releaseCount);
+            awaitTitle(up);
+        }
+    }
 
     @Test
     void zeroClickCountDoesNotAbortProcess() throws Exception {
-        Process p = forkChild(MouseClickCountZeroAbortTest.class);
-        StringBuilder out = new StringBuilder();
-        try (BufferedReader r = new BufferedReader(
-                     new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = r.readLine()) != null) out.append(line).append('\n');
+        AtomicReference<ClickFrame> frame = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> frame.set(new ClickFrame()));
+        try {
+            frame.get().awaitInput();
+            frame.get().click(0, 0, "DOWN1:1", "UP2:1");
+            // AWT on X11 releases with click count 0 after the mouse was dragged.
+            frame.get().click(1, 0, "DOWN3:1", "UP4:1");
+            // A triple click keeps its count.
+            frame.get().click(3, 3, "DOWN5:3", "UP6:3");
+        } finally {
+            SwingUtilities.invokeLater(() -> frame.get().terminateTest());
+            frame.get().awaitCompletion();
         }
-        boolean exited = p.waitFor(120, TimeUnit.SECONDS);
-        if (!exited) {
-            p.destroyForcibly();
-            assertTrue(false, "child JVM did not exit:\n" + out);
-        }
-        int exit = p.exitValue();
-        String output = out.toString();
-
-        assertTrue(output.contains(READY),
-                "child never finished CEF bring-up; cannot judge the abort claim:\n" + output);
-        assertTrue(output.contains(DONE) && exit == 0,
-                "a click-count-0 mouse press aborted the process (exit=" + exit
-                        + "); DCHECK_GE(clickCount, 1) reached. Output:\n" + output);
-    }
-
-    static Process forkChild(Class<?> cls) throws Exception {
-        String java = System.getProperty("java.home") + File.separator + "bin" + File.separator
-                + "java";
-        File classes = new File(
-                cls.getProtectionDomain().getCodeSource().getLocation().toURI());
-        StringBuilder cp = new StringBuilder(classes.getAbsolutePath());
-        File joglDir = new File(System.getProperty("user.dir"), "third_party/jogamp/jar");
-        File[] jars = joglDir.listFiles((d, n) -> n.endsWith(".jar"));
-        if (jars != null) {
-            for (File j : jars) cp.append(File.pathSeparator).append(j.getAbsolutePath());
-        }
-        File cache = new File(System.getProperty("jcef.test.root_cache_path"),
-                "fork-" + System.nanoTime());
-        cache.mkdirs();
-
-        List<String> cmd = new ArrayList<>();
-        cmd.add(java);
-        cmd.add("-Djava.library.path=" + System.getProperty("java.library.path"));
-        cmd.add("-Djcef.test.root_cache_path=" + cache.getAbsolutePath());
-        cmd.add("-cp");
-        cmd.add(cp.toString());
-        cmd.add(cls.getName());
-        return new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    }
-
-    public static void main(String[] args) throws Exception {
-        if (!CefApp.startup(new String[0])) {
-            System.out.println("STARTUP_FAILED");
-            Runtime.getRuntime().halt(3);
-        }
-        CefSettings settings = new CefSettings();
-        settings.windowless_rendering_enabled = true;
-        settings.root_cache_path = System.getProperty("jcef.test.root_cache_path");
-        CefApp app = CefApp.getInstance(settings);
-        CefClient client = app.createClient();
-        CountDownLatch loaded = new CountDownLatch(1);
-        client.addLoadHandler(new CefLoadHandlerAdapter() {
-            @Override
-            public void onLoadingStateChange(
-                    CefBrowser b, boolean isLoading, boolean canGoBack, boolean canGoForward) {
-                if (!isLoading) loaded.countDown();
-            }
-        });
-        CefBrowser browser = client.createBrowser("about:blank", true, false);
-        browser.createImmediately();
-        if (!loaded.await(60, TimeUnit.SECONDS)) {
-            System.out.println("LOAD_TIMEOUT");
-            Runtime.getRuntime().halt(4);
-        }
-        System.out.println(READY);
-        System.out.flush();
-
-        // A MOUSE_PRESSED with click count 0 (allowed by MouseEvent); aborts Debug.
-        // sendMouseEvent is package-private on CefBrowser_N; the AWT mouse listener on
-        // the OSR canvas forwards real presses to it. Invoke it reflectively here.
-        Canvas src = new Canvas();
-        MouseEvent ev = new MouseEvent(src, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(),
-                0 /* modifiers */, 1, 1, 0 /* clickCount */, false, MouseEvent.BUTTON1);
-        Method send = null;
-        for (Class<?> c = browser.getClass(); c != null; c = c.getSuperclass()) {
-            try {
-                send = c.getDeclaredMethod("sendMouseEvent", MouseEvent.class);
-                break;
-            } catch (NoSuchMethodException ignore) {
-            }
-        }
-        send.setAccessible(true);
-        send.invoke(browser, ev);
-
-        Thread.sleep(1500);
-        System.out.println(DONE);
-        System.out.flush();
-        Runtime.getRuntime().halt(0);
     }
 }
