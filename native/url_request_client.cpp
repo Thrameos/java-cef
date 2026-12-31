@@ -4,12 +4,22 @@
 
 #include "url_request_client.h"
 
+#include <algorithm>
+#include <limits>
+
 #include "jni_util.h"
 #include "util.h"
 
 namespace {
 
 const char kCefClassName[] = "CefURLRequestClient";
+
+// The Java progress methods take an int. Limit larger sizes so that they do not
+// wrap around.
+jint ToJNIProgress(int64_t value) {
+  return static_cast<jint>(
+      std::min<int64_t>(value, std::numeric_limits<jint>::max()));
+}
 
 }  // namespace
 
@@ -60,7 +70,8 @@ void URLRequestClient::OnUploadProgress(CefRefPtr<CefURLRequest> request,
 
   JNI_CALL_VOID_METHOD(env, client_handle_, "onUploadProgress",
                        "(Lorg/cef/network/CefURLRequest;II)V",
-                       request_handle_.get(), (jint)current, (jint)total);
+                       request_handle_.get(), ToJNIProgress(current),
+                       ToJNIProgress(total));
 }
 
 void URLRequestClient::OnDownloadProgress(CefRefPtr<CefURLRequest> request,
@@ -72,7 +83,8 @@ void URLRequestClient::OnDownloadProgress(CefRefPtr<CefURLRequest> request,
 
   JNI_CALL_VOID_METHOD(env, client_handle_, "onDownloadProgress",
                        "(Lorg/cef/network/CefURLRequest;II)V",
-                       request_handle_.get(), (jint)current, (jint)total);
+                       request_handle_.get(), ToJNIProgress(current),
+                       ToJNIProgress(total));
 }
 
 void URLRequestClient::OnDownloadData(CefRefPtr<CefURLRequest> request,
