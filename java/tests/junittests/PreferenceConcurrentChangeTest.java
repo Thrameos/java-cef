@@ -156,7 +156,11 @@ class PreferenceConcurrentChangeTest {
             // there is no end to them.
             AtomicLong lines = new AtomicLong();
             PrintStream console = System.err;
-            System.setErr(new PrintStream(OutputStream.nullOutputStream()) {
+            OutputStream none = new OutputStream() {
+                @Override
+                public void write(int b) {}
+            };
+            System.setErr(new PrintStream(none) {
                 @Override
                 public void println(Object line) {
                     if (lines.incrementAndGet() <= 3) console.println(line);

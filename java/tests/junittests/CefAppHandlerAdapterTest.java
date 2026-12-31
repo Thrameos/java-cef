@@ -14,6 +14,7 @@ import org.cef.handler.CefAppHandlerAdapter;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Vector;
@@ -85,7 +86,7 @@ class CefAppHandlerAdapterTest {
     void slashPrefixedArgumentIsPositionalOffWindows() {
         assumeFalse(OS.isWindows(), "'/' is a switch prefix on Windows");
         RecordingCommandLine commandLine = forward("/tmp/page.html");
-        assertEquals(List.of(), commandLine.switches);
-        assertEquals(List.of("/tmp/page.html"), commandLine.arguments);
+        assertEquals(Collections.emptyList(), commandLine.switches);
+        assertEquals(Collections.singletonList("/tmp/page.html"), commandLine.arguments);
     }
 }
