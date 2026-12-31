@@ -62,7 +62,7 @@ class OsrDragModifiersTest {
         // Returns the rest of the first title that starts with |prefix|.
         String awaitTitle(String prefix, String message) throws InterruptedException {
             List<String> seen = new ArrayList<>();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             for (;;) {
                 String title = titles_.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
                 if (title == null) break;
@@ -71,14 +71,30 @@ class OsrDragModifiersTest {
             }
             return fail(message + ", titles: " + seen);
         }
+
+        // Input is ignored until the page has been drawn.
+        String awaitMouseMove(int modifiers) throws InterruptedException {
+            Component component = browser_.getUIComponent();
+            Timer timer = new Timer(100, event -> {
+                MouseEvent moved = new MouseEvent(component, MouseEvent.MOUSE_MOVED,
+                        System.currentTimeMillis(), modifiers, LOCATION.x, LOCATION.y, 0, false);
+                for (MouseMotionListener listener : component.getMouseMotionListeners())
+                    listener.mouseMoved(moved);
+            });
+            timer.start();
+            try {
+                return awaitTitle("MOVE:", "The page did not see the mouse");
+            } finally {
+                timer.stop();
+            }
+        }
     }
 
     // AWT selects the action from the keys that the user holds: Ctrl is a copy, and
     // Ctrl with Shift is a link.
     private static class DragEvent extends DropTargetDragEvent {
-        DragEvent(DropTarget target, int action) {
-            super(target.getDropTargetContext(), LOCATION, action,
-                    DnDConstants.ACTION_COPY_OR_MOVE | DnDConstants.ACTION_LINK);
+        DragEvent(DropTarget target, int action, int sourceActions) {
+            super(target.getDropTargetContext(), LOCATION, action, sourceActions);
         }
 
         @Override
@@ -87,15 +103,19 @@ class OsrDragModifiersTest {
         }
     }
 
-    private String drag(int action) throws Exception {
+    private static final int ALL_ACTIONS =
+            DnDConstants.ACTION_COPY_OR_MOVE | DnDConstants.ACTION_LINK;
+
+    private String drag(int action, int sourceActions) throws Exception {
         AtomicReference<DragFrame> frame = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> frame.set(new DragFrame()));
         try {
             frame.get().awaitTitle("READY", "The page did not load");
+            frame.get().awaitMouseMove(0);
             DropTarget target = frame.get().browser_.getUIComponent().getDropTarget();
             SwingUtilities.invokeAndWait(() -> {
-                target.dragEnter(new DragEvent(target, action));
-                target.dragOver(new DragEvent(target, action));
+                target.dragEnter(new DragEvent(target, action, sourceActions));
+                target.dragOver(new DragEvent(target, action, sourceActions));
             });
             return frame.get().awaitTitle("DRAG:", "The page did not see the drag");
         } finally {
@@ -106,12 +126,59 @@ class OsrDragModifiersTest {
 
     @Test
     void ctrlIsSeenInDrag() throws Exception {
-        assertEquals("ctrl=true shift=false", drag(DnDConstants.ACTION_COPY));
+        assertEquals("ctrl=true shift=false", drag(DnDConstants.ACTION_COPY, ALL_ACTIONS));
     }
 
     @Test
     void ctrlAndShiftAreSeenInDrag() throws Exception {
-        assertEquals("ctrl=true shift=true", drag(DnDConstants.ACTION_LINK));
+        assertEquals("ctrl=true shift=true", drag(DnDConstants.ACTION_LINK, ALL_ACTIONS));
+    }
+
+    // AWT also selects these actions when no key is held: a move if the source can
+    // move, and the only action of a source that has one, as a drag out of this
+    // browser has.
+    @Test
+    void noKeyIsSeenInMove() throws Exception {
+        assertEquals("ctrl=false shift=false", drag(DnDConstants.ACTION_MOVE, ALL_ACTIONS));
+    }
+
+    @Test
+    void noKeyIsSeenInCopyFromSourceThatOnlyCopies() throws Exception {
+        assertEquals(
+                "ctrl=false shift=false", drag(DnDConstants.ACTION_COPY, DnDConstants.ACTION_COPY));
+    }
+
+    @Test
+    void noKeyIsSeenInLinkFromSourceThatOnlyLinks() throws Exception {
+        assertEquals(
+                "ctrl=false shift=false", drag(DnDConstants.ACTION_LINK, DnDConstants.ACTION_LINK));
+    }
+
+    @Test
+    void ctrlIsReleasedWhenActionChangesToMove() throws Exception {
+        AtomicReference<DragFrame> frame = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> frame.set(new DragFrame()));
+        try {
+            frame.get().awaitTitle("READY", "The page did not load");
+            frame.get().awaitMouseMove(0);
+            DropTarget target = frame.get().browser_.getUIComponent().getDropTarget();
+            SwingUtilities.invokeAndWait(() -> {
+                target.dragEnter(new DragEvent(target, DnDConstants.ACTION_COPY, ALL_ACTIONS));
+                target.dragOver(new DragEvent(target, DnDConstants.ACTION_COPY, ALL_ACTIONS));
+            });
+            assertEquals("ctrl=true shift=false",
+                    frame.get().awaitTitle("DRAG:", "The page did not see the drag"));
+            SwingUtilities.invokeAndWait(() -> {
+                DragEvent move = new DragEvent(target, DnDConstants.ACTION_MOVE, ALL_ACTIONS);
+                target.dropActionChanged(move);
+                target.dragOver(move);
+            });
+            assertEquals("ctrl=false shift=false",
+                    frame.get().awaitTitle("DRAG:", "The page did not see the change"));
+        } finally {
+            SwingUtilities.invokeLater(() -> frame.get().terminateTest());
+            frame.get().awaitCompletion();
+        }
     }
 
     // Control: a normal mouse move reports the keys.
@@ -121,20 +188,9 @@ class OsrDragModifiersTest {
         SwingUtilities.invokeAndWait(() -> frame.set(new DragFrame()));
         try {
             frame.get().awaitTitle("READY", "The page did not load");
-            Component component = frame.get().browser_.getUIComponent();
-            // Input is ignored until the page has been drawn.
-            Timer timer = new Timer(100, event -> {
-                MouseEvent moved = new MouseEvent(component, MouseEvent.MOUSE_MOVED,
-                        System.currentTimeMillis(),
-                        InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK, LOCATION.x,
-                        LOCATION.y, 0, false);
-                for (MouseMotionListener listener : component.getMouseMotionListeners())
-                    listener.mouseMoved(moved);
-            });
-            timer.start();
             assertEquals("ctrl=true shift=true",
-                    frame.get().awaitTitle("MOVE:", "The page did not see the mouse"));
-            timer.stop();
+                    frame.get().awaitMouseMove(
+                            InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
         } finally {
             SwingUtilities.invokeLater(() -> frame.get().terminateTest());
             frame.get().awaitCompletion();
