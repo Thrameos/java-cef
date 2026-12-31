@@ -190,7 +190,7 @@ public abstract class CefMessageRouter {
 
     /**
      * Create a new router with the specified configuration. The addHandler() method should be
-     * called to add a handler.
+     * called to add a handler. Later changes to |config| have no effect on the router.
      */
     public static final CefMessageRouter create(CefMessageRouterConfig config) {
         return CefMessageRouter.create(config, null);
@@ -204,7 +204,8 @@ public abstract class CefMessageRouter {
     }
 
     /**
-     * Create a new router with the specified handler and configuration.
+     * Create a new router with the specified handler and configuration. Later changes to |config|
+     * have no effect on the router.
      */
     public static final CefMessageRouter create(
             CefMessageRouterConfig config, CefMessageRouterHandler handler) {
