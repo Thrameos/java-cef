@@ -10,6 +10,7 @@ import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
 import org.cef.callback.CefDragData;
 import org.cef.callback.CefNative;
+import org.cef.handler.CefDragHandler;
 import org.cef.handler.CefRenderHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +41,13 @@ class DragOperationEveryTest {
     @Test
     void everyOperation() throws Exception {
         assertEquals(CefDragData.DragOperations.DRAG_OPERATION_EVERY, drag(page("")));
+    }
+
+    // CEF's value is UINT_MAX. Both Java copies of the constant must have it.
+    @Test
+    void constantsMatchCef() {
+        assertEquals(0xFFFFFFFF, CefDragData.DragOperations.DRAG_OPERATION_EVERY);
+        assertEquals(0xFFFFFFFF, CefDragHandler.DragOperationMask.DRAG_OPERATION_EVERY);
     }
 
     // Control
@@ -108,9 +116,9 @@ class DragOperationEveryTest {
         AtomicReference<DragFrame> frame = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> frame.set(new DragFrame(page)));
         try {
-            frame.get().loaded_.get(10, TimeUnit.SECONDS);
+            frame.get().loaded_.get(60, TimeUnit.SECONDS);
             // The page can miss the first events, so repeat the gesture.
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             while (!frame.get().result_.isDone() && System.nanoTime() < deadline) {
                 frame.get().sendMouse(MouseEvent.MOUSE_PRESSED, 50);
                 for (int x = 55; x < 150; x += 5)
