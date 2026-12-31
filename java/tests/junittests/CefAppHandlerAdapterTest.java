@@ -12,8 +12,11 @@ import org.cef.OS;
 import org.cef.callback.CefCommandLine;
 import org.cef.handler.CefAppHandlerAdapter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Vector;
@@ -85,7 +88,22 @@ class CefAppHandlerAdapterTest {
     void slashPrefixedArgumentIsPositionalOffWindows() {
         assumeFalse(OS.isWindows(), "'/' is a switch prefix on Windows");
         RecordingCommandLine commandLine = forward("/tmp/page.html");
-        assertEquals(List.of(), commandLine.switches);
-        assertEquals(List.of("/tmp/page.html"), commandLine.arguments);
+        assertEquals(Collections.emptyList(), commandLine.switches);
+        assertEquals(Collections.singletonList("/tmp/page.html"), commandLine.arguments);
+    }
+
+    @Test
+    void dashPrefixedArgumentsAreSwitches() {
+        RecordingCommandLine commandLine = forward("-single", "--double");
+        assertEquals(Arrays.asList("single", "double"), commandLine.switches);
+        assertEquals(Collections.emptyList(), commandLine.arguments);
+    }
+
+    @Test
+    @EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void slashPrefixedArgumentIsSwitchOnWindows() {
+        RecordingCommandLine commandLine = forward("/name");
+        assertEquals(Collections.singletonList("name"), commandLine.switches);
+        assertEquals(Collections.emptyList(), commandLine.arguments);
     }
 }
