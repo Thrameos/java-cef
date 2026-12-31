@@ -151,6 +151,11 @@ bool ResourceHandler::Read(void* data_out,
   bytes_read = jbytesRead;
 
   bool result = (jresult != JNI_FALSE);
+  if (bytes_read > bytes_to_read) {
+    // There is no data past the end of the buffer. Fail the request.
+    bytes_read = -2;  // ERR_FAILED.
+    result = false;
+  }
   if (!result || bytes_read > 0) {
     // The callback won't be used and the reference can therefore be removed.
     jcallback.SetTemporary();
