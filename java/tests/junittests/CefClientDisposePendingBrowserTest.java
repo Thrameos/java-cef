@@ -165,6 +165,7 @@ class CefClientDisposePendingBrowserTest {
         ProcessBuilder builder = new ProcessBuilder(
                 System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
                 "-Djava.library.path=" + System.getProperty("java.library.path"),
+                "-XX:+IgnoreUnrecognizedVMOptions",
                 "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
                 "-XX:ErrorFile=" + dir.resolve("hs_err.log"), "-cp",
                 location(CefApp.class) + File.pathSeparator + location(Child.class)
