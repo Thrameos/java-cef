@@ -445,8 +445,9 @@ public class CefClient extends CefClientHandler
     public void onTakeFocus(CefBrowser browser, boolean next) {
         if (browser == null) return;
 
-        browser.setFocus(false);
-        Container parent = browser.getUIComponent().getParent();
+        Component component = browser.getUIComponent();
+        Component nextComp = null;
+        Container parent = component.getParent();
         if (parent != null) {
             FocusTraversalPolicy policy = null;
             while (parent != null) {
@@ -455,17 +456,18 @@ public class CefClient extends CefClientHandler
                 parent = parent.getParent();
             }
             if (policy != null) {
-                Component nextComp = next
-                        ? policy.getComponentAfter(parent, browser.getUIComponent())
-                        : policy.getComponentBefore(parent, browser.getUIComponent());
-                if (nextComp == null) {
-                    policy.getDefaultComponent(parent).requestFocus();
-                } else {
-                    nextComp.requestFocus();
-                }
+                nextComp = next ? policy.getComponentAfter(parent, component)
+                                : policy.getComponentBefore(parent, component);
+                if (nextComp == null) nextComp = policy.getDefaultComponent(parent);
             }
         }
-        focusedBrowser_ = null;
+        // A browser that is its own next component keeps the focus. AWT ignores a request
+        // from the focus owner, so nothing would give the focus back to the page.
+        if (nextComp != component) {
+            browser.setFocus(false);
+            if (nextComp != null) nextComp.requestFocus();
+            focusedBrowser_ = null;
+        }
         if (focusHandler_ != null) focusHandler_.onTakeFocus(browser, next);
     }
 

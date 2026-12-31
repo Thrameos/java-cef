@@ -58,7 +58,8 @@ class OsrTabKeyTest {
             addResource(TEST_URL,
                     "<html><head><title>READY</title></head><body><input id=a autofocus><input id=b>"
                             + "<script>let n=0;onkeydown=e=>document.title="
-                            + "'KEY:'+e.key+'@'+e.target.id+'#'+(++n)</script></body></html>",
+                            + "'KEY:'+e.key+'@'+e.target.id+' focus='+document.hasFocus()+'#'"
+                            + "+(++n)</script></body></html>",
                     "text/html");
             if (withFields) {
                 before_ = new JTextField();
@@ -181,9 +182,9 @@ class OsrTabKeyTest {
         });
     }
 
-    // With nothing else to take the focus, the page must go on getting keys.
+    // With nothing else to take the focus, the page must keep it.
     @Test
-    void keysStillArriveAfterTabbingPastTheEndOfTheOnlyComponent() throws Exception {
+    void pageKeepsTheFocusIfNothingElseCanTakeIt() throws Exception {
         runInFrame(false, (robot, frame) -> {
             type(robot, KeyEvent.VK_TAB);
             type(robot, KeyEvent.VK_TAB);
@@ -191,7 +192,15 @@ class OsrTabKeyTest {
                     "onTakeFocus() was not called");
             type(robot, KeyEvent.VK_TAB);
             type(robot, KeyEvent.VK_B);
-            frame.awaitTitle("KEY:b@a", "The page did not get the B key in its first field");
+            frame.awaitTitle(
+                    "KEY:b@a focus=true", "The page did not keep the focus after its last field");
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
+            assertEquals(Boolean.FALSE, frame.taken_.poll(60, TimeUnit.SECONDS),
+                    "onTakeFocus() was not called");
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
+            type(robot, KeyEvent.VK_C);
+            frame.awaitTitle(
+                    "KEY:c@b focus=true", "The page did not keep the focus before its first field");
         });
     }
 }
