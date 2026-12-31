@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
 import org.cef.handler.CefDisplayHandlerAdapter;
-import org.cef.handler.CefLoadHandlerAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -23,18 +22,18 @@ class ExecuteJavaScriptTest {
     @Test
     void emptyScriptIsIgnored() {
         TestFrame frame = new TestFrame() {
+            // TestFrame is the load handler of its client.
+            @Override
+            public void onLoadEnd(CefBrowser browser, CefFrame frame, int httpStatusCode) {
+                for (String script : new String[] {"", null}) {
+                    browser.executeJavaScript(script, URL, 0);
+                    frame.executeJavaScript(script, URL, 0);
+                }
+                frame.executeJavaScript("document.title = 'done';", URL, 0);
+            }
+
             @Override
             protected void setupTest() {
-                client_.addLoadHandler(new CefLoadHandlerAdapter() {
-                    @Override
-                    public void onLoadEnd(CefBrowser browser, CefFrame frame, int httpStatusCode) {
-                        for (String script : new String[] {"", null}) {
-                            browser.executeJavaScript(script, URL, 0);
-                            frame.executeJavaScript(script, URL, 0);
-                        }
-                        frame.executeJavaScript("document.title = 'done';", URL, 0);
-                    }
-                });
                 client_.addDisplayHandler(new CefDisplayHandlerAdapter() {
                     @Override
                     public void onTitleChange(CefBrowser browser, String title) {
