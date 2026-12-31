@@ -16,6 +16,8 @@ import org.cef.browser.CefBrowser;
 import org.cef.handler.CefDisplayHandlerAdapter;
 import org.cef.handler.CefFocusHandlerAdapter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -37,7 +39,8 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 
 // After a click from a windowed browser into a Swing text field, the text field must
-// get what the user types.
+// get what the user types. Only Linux needs X11 focus to be handed back.
+@EnabledOnOs(OS.LINUX)
 class BrowserToTextFieldFocusTest {
     @Test
     void clickFromBrowserToTextField() throws Exception {

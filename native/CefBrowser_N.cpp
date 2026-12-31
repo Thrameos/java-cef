@@ -776,7 +776,8 @@ Java_org_cef_browser_CefBrowser_1N_N_1SetFocus(JNIEnv* env,
                       } else {
                         // CEF can still hold back its last X focus
                         // request. This call sends it and waits for the
-                        // X server, so that it can't undo the blur.
+                        // X server, so that it can't undo the blur. It also
+                        // closes open popups of the page.
                         browser->GetHost()->NotifyMoveOrResizeStarted();
                         // CEF's windowed Linux delegate ignores
                         // SetFocus(false).
