@@ -1095,6 +1095,11 @@ Java_org_cef_browser_CefBrowser_1N_N_1SendMouseEvent(JNIEnv* env,
     else
       return;
 
+    // CEF requires at least 1. AWT uses 0, for example when the mouse is
+    // released after it was dragged.
+    if (click_count < 1)
+      click_count = 1;
+
     browser->GetHost()->SendMouseClickEvent(
         cef_event, cef_mbt, (event_type == JNI_STATIC(MOUSE_RELEASED)),
         click_count);
