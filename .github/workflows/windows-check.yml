@@ -18,16 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-144", ref: "audit/144-menu-ids", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuIdTest"}
-          - {name: "base-144", ref: "audit/144-menu-ids", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuIdTest"}
-          - {name: "fix-299", ref: "audit/299-canvas-media-type", prod: "", config: Release, runs: 2, suite: "no", classes: "MenuCanvasTypeTest"}
-          - {name: "base-299", ref: "audit/299-canvas-media-type", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "MenuCanvasTypeTest"}
-          - {name: "fix-149", ref: "audit/149-cookie-time", prod: "", config: Release, runs: 2, suite: "no", classes: "CookieTimeTest"}
-          - {name: "base-149", ref: "audit/149-cookie-time", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "CookieTimeTest"}
-          - {name: "fix-263", ref: "audit/263-log-severity-fatal", prod: "", config: Release, runs: 2, suite: "no", classes: "LogSeverityFatalTest"}
-          - {name: "base-263", ref: "audit/263-log-severity-fatal", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "LogSeverityFatalTest"}
-          - {name: "fix-270", ref: "audit/270-drag-operation-every", prod: "", config: Release, runs: 2, suite: "no", classes: "DragOperationEveryTest"}
-          - {name: "base-270", ref: "audit/270-drag-operation-every", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "DragOperationEveryTest"}
+          - {name: "fix-285", ref: "audit/285-mouse-clickcount-zero", prod: "", config: Debug, runs: 2, suite: "no", classes: "MouseClickCountZeroAbortTest"}
+          - {name: "base-285", ref: "audit/285-mouse-clickcount-zero", prod: "origin/master", config: Debug, runs: 1, suite: "no", classes: "MouseClickCountZeroAbortTest"}
+          - {name: "fix-188", ref: "audit/188-osr-drag-modifiers", prod: "", config: Release, runs: 2, suite: "no", classes: "OsrDragModifiersTest"}
+          - {name: "base-188", ref: "audit/188-osr-drag-modifiers", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "OsrDragModifiersTest"}
+          - {name: "fix-187", ref: "audit/187-osr-tab-key", prod: "", config: Release, runs: 2, suite: "no", classes: "OsrTabKeyTest"}
+          - {name: "base-187", ref: "audit/187-osr-tab-key", prod: "origin/master", config: Release, runs: 1, suite: "no", classes: "OsrTabKeyTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
