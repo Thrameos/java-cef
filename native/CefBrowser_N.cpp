@@ -757,23 +757,34 @@ Java_org_cef_browser_CefBrowser_1N_N_1SetFocus(JNIEnv* env,
     // request is not flushed until the pass ends, so a blur applied
     // immediately would be overtaken by it. Apply only the latest request.
     const unsigned generation = NextFocusGeneration(browser->GetIdentifier());
-    CefPostTask(TID_UI, base::BindOnce(
-                            [](CefRefPtr<CefBrowser> browser, bool enable,
-                               unsigned generation) {
-                              if (!IsLatestFocusGeneration(
-                                      browser->GetIdentifier(), generation)) {
-                                return;
-                              }
-                              if (enable) {
-                                browser->GetHost()->SetFocus(true);
-                              } else {
-                                // CEF's windowed Linux delegate ignores
-                                // SetFocus(false).
-                                util::ClearBrowserFocus(
-                                    browser->GetHost()->GetWindowHandle());
-                              }
-                            },
-                            browser, enable != JNI_FALSE, generation));
+    // An active AWT window would give the focus back to its focus owner.
+    int is_owner = 0;
+    ScopedJNIClass cls(env, env->GetObjectClass(obj));
+    GetJNIFieldBoolean(env, cls, obj, "isAwtFocusOwner_", &is_owner);
+    CefPostTask(TID_UI,
+                base::BindOnce(
+                    [](CefRefPtr<CefBrowser> browser, bool enable,
+                       bool is_owner, unsigned generation) {
+                      if (!IsLatestFocusGeneration(browser->GetIdentifier(),
+                                                   generation)) {
+                        return;
+                      }
+                      if (enable) {
+                        util::g_setting_focus = true;
+                        browser->GetHost()->SetFocus(true);
+                        util::g_setting_focus = false;
+                      } else {
+                        // CEF can still hold back its last X focus
+                        // request. This call sends it and waits for the
+                        // X server, so that it can't undo the blur.
+                        browser->GetHost()->NotifyMoveOrResizeStarted();
+                        // CEF's windowed Linux delegate ignores
+                        // SetFocus(false).
+                        util::ClearBrowserFocus(
+                            browser->GetHost()->GetWindowHandle(), !is_owner);
+                      }
+                    },
+                    browser, enable != JNI_FALSE, is_owner != 0, generation));
     return;
   }
 #endif

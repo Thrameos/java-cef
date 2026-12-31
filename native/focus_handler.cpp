@@ -9,6 +9,7 @@
 
 #include "client_handler.h"
 #include "jni_util.h"
+#include "util.h"
 
 FocusHandler::FocusHandler(JNIEnv* env, jobject handler)
     : handle_(env, handler) {}
@@ -26,6 +27,17 @@ void FocusHandler::OnTakeFocus(CefRefPtr<CefBrowser> browser, bool next) {
 
 bool FocusHandler::OnSetFocus(CefRefPtr<CefBrowser> browser,
                               FocusSource source) {
+#if defined(OS_LINUX)
+  // CEF asks for the focus again 100 ms after a browser window got it. Cancel
+  // that if the X focus has left the browser since.
+  if (source == FOCUS_SOURCE_SYSTEM && !util::g_setting_focus &&
+      !browser->GetHost()->IsWindowRenderingDisabled() &&
+      !util::GetFocusReturnWindow(browser->GetHost()->GetWindowHandle(),
+                                  false)) {
+    return true;
+  }
+#endif
+
   ScopedJNIEnv env;
   if (!env)
     return false;

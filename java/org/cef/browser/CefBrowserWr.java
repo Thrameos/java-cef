@@ -312,6 +312,8 @@ class CefBrowserWr extends CefBrowser_N {
                 // On Linux, native browser focus deactivates the AWT window.
                 // Keep browser focus for that temporary loss.
                 if (OS.isLinux() && e.isTemporary()) return;
+                // Without another component AWT gives the focus back to this one.
+                isAwtFocusOwner_ = e.getOppositeComponent() == null;
                 setFocus(false);
             }
 
@@ -319,6 +321,7 @@ class CefBrowserWr extends CefBrowser_N {
             public void focusGained(FocusEvent e) {
                 // Dismiss any Java menus that are currently displayed.
                 MenuSelectionManager.defaultManager().clearSelectedPath();
+                isAwtFocusOwner_ = true;
                 setFocus(true);
             }
         });
