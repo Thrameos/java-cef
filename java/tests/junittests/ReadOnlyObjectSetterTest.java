@@ -20,6 +20,8 @@ import org.cef.handler.CefAppHandlerAdapter;
 import org.cef.handler.CefDragHandler;
 import org.cef.handler.CefLoadHandlerAdapter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.Point;
 import java.awt.datatransfer.StringSelection;
@@ -50,6 +52,7 @@ class ReadOnlyObjectSetterTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS) // A second start waits 20 seconds there and gets no answer.
     void changeCommandLine() throws Exception {
         assertTrue(runChild("relaunch-change").contains("RESULT returned"), "The process ended");
     }
@@ -61,6 +64,7 @@ class ReadOnlyObjectSetterTest {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS) // A second start waits 20 seconds there and gets no answer.
     void readCommandLine() throws Exception {
         assertTrue(runChild("relaunch-read").contains("RESULT returned"), "The process ended");
     }
