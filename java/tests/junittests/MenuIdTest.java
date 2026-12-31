@@ -35,6 +35,7 @@ class MenuIdTest {
         boolean gotMenu_ = false;
         String copy_;
         String delete_;
+        String pasteMatchStyle_;
         String selectAll_;
 
         @Override
@@ -51,6 +52,7 @@ class MenuIdTest {
                         gotMenu_ = true;
                         copy_ = label(model, MenuId.MENU_ID_COPY);
                         delete_ = label(model, MenuId.MENU_ID_DELETE);
+                        pasteMatchStyle_ = label(model, 115); // MENU_ID_PASTE_MATCH_STYLE
                         selectAll_ = label(model, MenuId.MENU_ID_SELECT_ALL);
                         clickTimer_.stop();
                         SwingUtilities.invokeLater(() -> terminateTest());
@@ -87,6 +89,23 @@ class MenuIdTest {
         }
     }
 
+    // The values of cef_menu_id_t. Read by name, so a missing constant fails here.
+    @Test
+    void constantsMatchCef() throws Exception {
+        Object[] table = {"BACK", 100, "FORWARD", 101, "RELOAD", 102, "RELOAD_NOCACHE", 103,
+                "STOPLOAD", 104, "UNDO", 110, "REDO", 111, "CUT", 112, "COPY", 113, "PASTE", 114,
+                "PASTE_MATCH_STYLE", 115, "DELETE", 116, "SELECT_ALL", 117, "FIND", 130, "PRINT",
+                131, "VIEW_SOURCE", 132, "SPELLCHECK_SUGGESTION_0", 200, "SPELLCHECK_SUGGESTION_1",
+                201, "SPELLCHECK_SUGGESTION_2", 202, "SPELLCHECK_SUGGESTION_3", 203,
+                "SPELLCHECK_SUGGESTION_4", 204, "SPELLCHECK_SUGGESTION_LAST", 204,
+                "NO_SPELLING_SUGGESTIONS", 205, "ADD_TO_DICTIONARY", 206, "CUSTOM_FIRST", 220,
+                "CUSTOM_LAST", 250, "USER_FIRST", 26500, "USER_LAST", 28500};
+        for (int i = 0; i < table.length; i += 2) {
+            String name = "MENU_ID_" + table[i];
+            assertEquals(table[i + 1], MenuId.class.getField(name).getInt(null), name);
+        }
+    }
+
     @Test
     void editCommandsMatchDefaultMenu() {
         MenuFrame frame = new MenuFrame();
@@ -94,7 +113,9 @@ class MenuIdTest {
 
         assertTrue(frame.gotMenu_);
         assertEquals("copy", frame.copy_);
-        assertEquals("delete", frame.delete_);
+        // The default menu has Paste and Match Style, but no Delete.
+        assertEquals("", frame.delete_);
+        assertTrue(frame.pasteMatchStyle_.startsWith("paste"), frame.pasteMatchStyle_);
         assertEquals("select all", frame.selectAll_);
     }
 }
