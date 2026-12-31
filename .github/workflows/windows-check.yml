@@ -18,9 +18,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-124", ref: "audit/124-paint-event-lifetime", prod: "", config: Release, runs: 2, suite: "no", classes: "CefPaintEventLifetimeTest"}
-          - {name: "fix-124", ref: "audit/124-paint-event-lifetime", prod: "", config: Debug, runs: 1, suite: "no", classes: "CefPaintEventLifetimeTest"}
-          - {name: "base-124", ref: "audit/124-paint-event-lifetime", prod: "origin/master", config: Release, runs: 2, suite: "no", classes: "CefPaintEventLifetimeTest"}
+          - {name: "fix-122", ref: "audit/122-r4", prod: "", config: Release, runs: 3, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
+          - {name: "fix-122", ref: "audit/122-r4", prod: "", config: Debug, runs: 2, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
+          - {name: "base-122", ref: "audit/122-r4", prod: "origin/master", config: Release, runs: 2, suite: "no", classes: "CefClientDisposePendingBrowserTest"}
+          - {name: "all-fixes", ref: "future/all-fixes", prod: "", config: Release, runs: 1, suite: "yes", classes: ""}
+          - {name: "all-fixes", ref: "future/all-fixes", prod: "", config: Debug, runs: 1, suite: "yes", classes: ""}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
@@ -68,23 +70,6 @@ jobs:
           cp='out\win64'; for j in third_party/jogamp/jar/*.jar; do cp="$j;$cp"; done
           echo "TEST_CP=$cp" >> "$GITHUB_ENV"
           javac -cp "$(ls third_party/junit/junit-platform-console-standalone-*.jar)" -d 'out\win64' ci-files/ci/StackLauncher.java
-      - name: Software OpenGL
-        # The runner has no OpenGL driver, and the off-screen browser component needs one.
-        run: |
-          f=mesa3d-26.2.8-release-msvc.7z
-          curl -sSfL -o $f https://github.com/pal1000/mesa-dist-win/releases/download/26.2.8/$f
-          echo "e4d6da116961fc5ab94c0b94ec3717a2f1c6fb93571d39f7544a20bb56c13c53  $f" | sha256sum -c -
-          mkdir mesa && 7z x -y -omesa $f > /dev/null && ls mesa/x64
-          cp mesa/x64/libgallium_wgl.dll /c/Windows/System32/mesadrv.dll
-          k='HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL'
-          export MSYS_NO_PATHCONV=1
-          reg add "$k" /v DLL /t REG_SZ /d mesadrv.dll /f
-          for v in "DriverVersion 1" "Flags 1" "Version 2"; do set -- $v; reg add "$k" /v $1 /t REG_DWORD /d $2 /f; done
-          unset MSYS_NO_PATHCONV
-          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
-          export GALLIUM_DRIVER=llvmpipe
-          timeout 60 java -cp "$TEST_CP" com.jogamp.opengl.awt.GLCanvas > gl.txt 2>&1 || true
-          grep -iE "GL_RENDERER|GL_VERSION|Exception" gl.txt | head; grep -qi llvmpipe gl.txt
       - name: Test classes
         run: |
           mkdir -p logs; failed=0
