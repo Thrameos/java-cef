@@ -272,6 +272,10 @@ class CefBrowserWr extends CefBrowser_N {
             @Override
             public void removeNotify() {
                 if (!removed_) {
+                    // A browser that is not yet created must not be created without
+                    // a parent, which shows it as a separate window. paint()
+                    // restarts the timer if the component is added again.
+                    delayedUpdate_.stop();
                     if (OS.isMacintosh()) {
                         Toolkit.getDefaultToolkit().removeAWTEventListener(mouseFocusListener_);
                     }
