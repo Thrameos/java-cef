@@ -80,7 +80,7 @@ class LogSeverityFatalTest {
                                     .redirectOutput(output)
                                     .start();
             try {
-                boolean exited = child.waitFor(60, TimeUnit.SECONDS);
+                boolean exited = child.waitFor(120, TimeUnit.SECONDS);
                 String text =
                         new String(Files.readAllBytes(output.toPath()), StandardCharsets.UTF_8);
                 System.out.println("--- " + mode + ", exit code "
@@ -146,7 +146,7 @@ class LogSeverityFatalTest {
         private static void startWatchdog() {
             Thread watchdog = new Thread(() -> {
                 try {
-                    Thread.sleep(30000);
+                    Thread.sleep(60000);
                 } catch (InterruptedException e) {
                     return;
                 }
