@@ -401,7 +401,8 @@ public interface CefBrowser {
      *      or a scaled-down version whose width and height are equal to the logical size
      *      of the screenshotted browser window
      * @return the screenshot image. The future fails with an {@link IllegalStateException}
-     *      if the browser is closed or its component is not shown in a window
+     *      if the browser is closed or its component is not shown in a window. On the
+     *      AWT event thread it still succeeds if the window was shown and is now hidden
      * @throws UnsupportedOperationException if not supported
      */
     public CompletableFuture<BufferedImage> createScreenshot(boolean nativeResolution);

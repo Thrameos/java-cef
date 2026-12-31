@@ -4,6 +4,7 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
@@ -70,6 +72,22 @@ class ScreenshotBeforeShownTest {
         try {
             SwingUtilities.invokeAndWait(() -> window_.remove(browser.getUIComponent()));
             assertFails(browser);
+        } finally {
+            dispose(client, browser);
+        }
+    }
+
+    @Test
+    void browserInHiddenWindow() throws Exception {
+        CefClient client = createClient();
+        CefBrowser browser = show(client);
+        try {
+            SwingUtilities.invokeAndWait(() -> window_.setVisible(false));
+            assertFails(browser);
+            // The event thread does not wait for a paint, so it still gets the image.
+            AtomicReference<CompletableFuture<BufferedImage>> future = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> future.set(browser.createScreenshot(false)));
+            assertNotNull(future.get().get(60, TimeUnit.SECONDS));
         } finally {
             dispose(client, browser);
         }
