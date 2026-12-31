@@ -13,13 +13,21 @@ CefRefPtr<CefCommandLine> GetSelf(jlong self) {
   return reinterpret_cast<CefCommandLine*>(self);
 }
 
+// CEF does not allow changes to a read-only command line.
+CefRefPtr<CefCommandLine> GetWritableSelf(jlong self) {
+  CefRefPtr<CefCommandLine> commandLine = GetSelf(self);
+  if (commandLine && commandLine->IsReadOnly())
+    return nullptr;
+  return commandLine;
+}
+
 }  // namespace
 
 JNIEXPORT void JNICALL
 Java_org_cef_callback_CefCommandLine_1N_N_1Reset(JNIEnv* env,
                                                  jobject obj,
                                                  jlong self) {
-  CefRefPtr<CefCommandLine> commandLine = GetSelf(self);
+  CefRefPtr<CefCommandLine> commandLine = GetWritableSelf(self);
   if (!commandLine)
     return;
   commandLine->Reset();
@@ -40,7 +48,7 @@ Java_org_cef_callback_CefCommandLine_1N_N_1SetProgram(JNIEnv* env,
                                                       jobject obj,
                                                       jlong self,
                                                       jstring program) {
-  CefRefPtr<CefCommandLine> commandLine = GetSelf(self);
+  CefRefPtr<CefCommandLine> commandLine = GetWritableSelf(self);
   if (!commandLine)
     return;
   commandLine->SetProgram(GetJNIString(env, program));
@@ -95,7 +103,7 @@ Java_org_cef_callback_CefCommandLine_1N_N_1AppendSwitch(JNIEnv* env,
                                                         jobject obj,
                                                         jlong self,
                                                         jstring name) {
-  CefRefPtr<CefCommandLine> commandLine = GetSelf(self);
+  CefRefPtr<CefCommandLine> commandLine = GetWritableSelf(self);
   if (!commandLine)
     return;
   commandLine->AppendSwitch(GetJNIString(env, name));
@@ -108,11 +116,16 @@ Java_org_cef_callback_CefCommandLine_1N_N_1AppendSwitchWithValue(
     jlong self,
     jstring name,
     jstring value) {
-  CefRefPtr<CefCommandLine> commandLine = GetSelf(self);
+  CefRefPtr<CefCommandLine> commandLine = GetWritableSelf(self);
   if (!commandLine)
     return;
-  commandLine->AppendSwitchWithValue(GetJNIString(env, name),
-                                     GetJNIString(env, value));
+  CefString switch_name = GetJNIString(env, name);
+  CefString switch_value = GetJNIString(env, value);
+  // CEF ignores a call with an empty value.
+  if (switch_value.empty())
+    commandLine->AppendSwitch(switch_name);
+  else
+    commandLine->AppendSwitchWithValue(switch_name, switch_value);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -141,7 +154,7 @@ Java_org_cef_callback_CefCommandLine_1N_N_1AppendArgument(JNIEnv* env,
                                                           jobject obj,
                                                           jlong self,
                                                           jstring argument) {
-  CefRefPtr<CefCommandLine> commandLine = GetSelf(self);
+  CefRefPtr<CefCommandLine> commandLine = GetWritableSelf(self);
   if (!commandLine)
     return;
   commandLine->AppendArgument(GetJNIString(env, argument));

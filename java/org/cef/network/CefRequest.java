@@ -134,6 +134,15 @@ public abstract class CefRequest {
         }
 
         /**
+         * Replaces the qualifiers with the qualifiers of one request. Called from
+         * native code, because each constant is shared by all requests with the
+         * same source.
+         */
+        private void setQualifiers(int flags) {
+            value = getSource() | (flags & 0xFFFFFF00);
+        }
+
+        /**
          * Returns the qualifier part of the enum as integer.
          * @return Integer representation of the set qualifiers.
          */
@@ -179,29 +188,30 @@ public abstract class CefRequest {
          * If set user name, password, and cookies may be sent with the request, and
          * cookies may be saved from the response.
          */
-        public static final int UR_FLAG_ALLOW_CACHED_CREDENTIALS = 1 << 1;
+        public static final int UR_FLAG_ALLOW_CACHED_CREDENTIALS = 1 << 3;
 
         /**
          * If set upload progress events will be generated when a request has a body.
          */
-        public static final int UR_FLAG_REPORT_UPLOAD_PROGRESS = 1 << 3;
+        public static final int UR_FLAG_REPORT_UPLOAD_PROGRESS = 1 << 4;
 
         /**
-         * If set the headers sent and received for the request will be recorded.
+         * @deprecated Removed from CEF; has no effect.
          */
-        public static final int UR_FLAG_REPORT_RAW_HEADERS = 1 << 5;
+        @Deprecated
+        public static final int UR_FLAG_REPORT_RAW_HEADERS = 0;
 
         /**
          *  If set the CefURLRequestClient.onDownloadData method will not be called.
          */
-        public static final int UR_FLAG_NO_DOWNLOAD_DATA = 1 << 6;
+        public static final int UR_FLAG_NO_DOWNLOAD_DATA = 1 << 5;
 
         /**
          * If set 5XX redirect errors will be propagated to the observer instead of
          * automatically re-tried. This currently only applies for requests
          * originated in the browser process.
          */
-        public static final int UR_FLAG_NO_RETRY_ON_5XX = 1 << 7;
+        public static final int UR_FLAG_NO_RETRY_ON_5XX = 1 << 6;
     }
 
     /**

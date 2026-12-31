@@ -113,11 +113,14 @@ bool ResourceHandler::ReadResponse(void* data_out,
     jcallback.SetTemporary();
   }
 
-  jbyte* jbyte = env->GetByteArrayElements(jbytes, nullptr);
-  if (jbyte) {
-    memmove(data_out, jbyte,
-            (bytes_read < bytes_to_read ? bytes_read : bytes_to_read));
-    env->ReleaseByteArrayElements(jbytes, jbyte, JNI_ABORT);
+  // If nothing was read, |data_out| is left unchanged and CEF ignores it.
+  if (bytes_read > 0) {
+    jbyte* jbyte = env->GetByteArrayElements(jbytes, nullptr);
+    if (jbyte) {
+      memmove(data_out, jbyte,
+              (bytes_read < bytes_to_read ? bytes_read : bytes_to_read));
+      env->ReleaseByteArrayElements(jbytes, jbyte, JNI_ABORT);
+    }
   }
   env->DeleteLocalRef(jbytes);
 
@@ -142,15 +145,27 @@ bool ResourceHandler::Read(void* data_out,
 
   jboolean jresult = JNI_FALSE;
 
-  JNI_CALL_METHOD(
+  JNI_CALL_METHOD_EX(
       env, handle_, "read",
       "([BILorg/cef/misc/IntRef;Lorg/cef/callback/CefResourceReadCallback;)Z",
       Boolean, jresult, jbytes, bytes_to_read, jbytesRead.get(),
       jcallback.get());
 
-  bytes_read = jbytesRead;
+  const bool threw = env->ExceptionCheck();
+  if (threw) {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+  }
 
-  bool result = (jresult != JNI_FALSE);
+  // An exception must not look like the end of the response.
+  bytes_read = threw ? -2 : static_cast<int>(jbytesRead);  // -2 is ERR_FAILED.
+
+  bool result = !threw && (jresult != JNI_FALSE);
+  if (bytes_read > bytes_to_read) {
+    // There is no data past the end of the buffer. Fail the request.
+    bytes_read = -2;  // ERR_FAILED.
+    result = false;
+  }
   if (!result || bytes_read > 0) {
     // The callback won't be used and the reference can therefore be removed.
     jcallback.SetTemporary();

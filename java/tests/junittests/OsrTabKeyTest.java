@@ -1,0 +1,197 @@
+// Copyright (c) 2026 The Chromium Embedded Framework Authors. All rights
+// reserved. Use of this source code is governed by a BSD-style license that
+// can be found in the LICENSE file.
+
+package tests.junittests;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import org.cef.browser.CefBrowser;
+import org.cef.handler.CefDisplayHandlerAdapter;
+import org.cef.handler.CefFocusHandlerAdapter;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.KeyboardFocusManager;
+import java.awt.Robot;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+
+// The Tab key must reach the page in an off-screen browser, as other keys do.
+@ExtendWith(TestSetupExtension.class)
+class OsrTabKeyTest {
+    private static final String TEST_URL = "https://osr-tab.test/";
+
+    private static class TabFrame extends TestFrame {
+        final BlockingQueue<String> titles_ = new LinkedBlockingQueue<>();
+        // The |next| values of onTakeFocus().
+        final BlockingQueue<Boolean> taken_ = new LinkedBlockingQueue<>();
+        // Components before and after the browser that can take the focus.
+        JTextField before_;
+        JTextField after_;
+
+        TabFrame(boolean withFields) {
+            client_.addDisplayHandler(new CefDisplayHandlerAdapter() {
+                @Override
+                public void onTitleChange(CefBrowser browser, String title) {
+                    titles_.add(title);
+                }
+            });
+            client_.addFocusHandler(new CefFocusHandlerAdapter() {
+                @Override
+                public void onTakeFocus(CefBrowser browser, boolean next) {
+                    taken_.add(next);
+                }
+            });
+            addResource(TEST_URL,
+                    "<html><head><title>READY</title></head><body><input id=a autofocus><input id=b>"
+                            + "<script>let n=0;onkeydown=e=>document.title="
+                            + "'KEY:'+e.key+'@'+e.target.id+'#'+(++n)</script></body></html>",
+                    "text/html");
+            if (withFields) {
+                before_ = new JTextField();
+                after_ = new JTextField();
+                getContentPane().add(before_, BorderLayout.NORTH);
+                getContentPane().add(after_, BorderLayout.SOUTH);
+            }
+            createBrowser(TEST_URL, true /* useOSR */);
+            toFront();
+        }
+
+        // Waits for a title that starts with |prefix|.
+        void awaitTitle(String prefix, String message) throws InterruptedException {
+            List<String> seen = new ArrayList<>();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            for (;;) {
+                String title = titles_.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+                if (title == null) break;
+                if (title.startsWith(prefix)) return;
+                seen.add(title);
+            }
+            fail(message + ", titles: " + seen);
+        }
+
+        static void awaitFocusOwner(Component component, String message) throws Exception {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner()
+                    != component) {
+                assertTrue(System.nanoTime() < deadline, message);
+                Thread.sleep(20);
+            }
+        }
+
+        // Gives the browser the focus and waits until the page takes input.
+        void awaitInput(Robot robot) throws Exception {
+            awaitTitle("READY", "The page did not load");
+            Component component = browser_.getUIComponent();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (titles_.stream().noneMatch(title -> title.startsWith("KEY:a@a"))) {
+                assertTrue(System.nanoTime() < deadline, "The page did not get the A key");
+                SwingUtilities.invokeAndWait(() -> component.requestFocus());
+                // Input is ignored until the page has been drawn.
+                type(robot, KeyEvent.VK_A);
+                Thread.sleep(50);
+            }
+        }
+
+        void awaitTaken(boolean next, Component newOwner) throws Exception {
+            assertEquals(Boolean.valueOf(next), taken_.poll(60, TimeUnit.SECONDS),
+                    "onTakeFocus() was not called");
+            awaitFocusOwner(newOwner, "The focus did not leave the browser");
+        }
+    }
+
+    // Types the key while |modifiers| are held.
+    private static void type(Robot robot, int code, int... modifiers) {
+        for (int modifier : modifiers) robot.keyPress(modifier);
+        robot.keyPress(code);
+        robot.keyRelease(code);
+        for (int modifier : modifiers) robot.keyRelease(modifier);
+        robot.waitForIdle();
+    }
+
+    private interface Steps {
+        void run(Robot robot, TabFrame frame) throws Exception;
+    }
+
+    private static void runInFrame(boolean withFields, Steps steps) throws Exception {
+        Robot robot = new Robot();
+        AtomicReference<TabFrame> frame = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> frame.set(new TabFrame(withFields)));
+        try {
+            frame.get().awaitInput(robot);
+            steps.run(robot, frame.get());
+        } finally {
+            SwingUtilities.invokeLater(() -> frame.get().terminateTest());
+            frame.get().awaitCompletion();
+        }
+    }
+
+    @Test
+    void tabMovesThroughThePageAndThenLeavesIt() throws Exception {
+        runInFrame(true, (robot, frame) -> {
+            type(robot, KeyEvent.VK_TAB);
+            frame.awaitTitle("KEY:Tab@a", "The page did not get the Tab key");
+            type(robot, KeyEvent.VK_B);
+            frame.awaitTitle("KEY:b@b", "The second field did not get the focus");
+            type(robot, KeyEvent.VK_TAB);
+            frame.awaitTaken(true, frame.after_);
+            // The browser takes keys again when it gets the focus back.
+            Component component = frame.browser_.getUIComponent();
+            SwingUtilities.invokeAndWait(() -> component.requestFocus());
+            TabFrame.awaitFocusOwner(component, "The browser did not get the focus back");
+            type(robot, KeyEvent.VK_C);
+            frame.awaitTitle("KEY:c@", "The page did not get the C key");
+        });
+    }
+
+    @Test
+    void shiftTabLeavesThePageBackwards() throws Exception {
+        runInFrame(true, (robot, frame) -> {
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_SHIFT);
+            frame.awaitTaken(false, frame.before_);
+        });
+    }
+
+    @Test
+    void ctrlTabLeavesTheBrowser() throws Exception {
+        runInFrame(true, (robot, frame) -> {
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_CONTROL);
+            TabFrame.awaitFocusOwner(frame.after_, "Ctrl+Tab did not leave the browser");
+        });
+    }
+
+    @Test
+    void ctrlShiftTabLeavesTheBrowserBackwards() throws Exception {
+        runInFrame(true, (robot, frame) -> {
+            type(robot, KeyEvent.VK_TAB, KeyEvent.VK_CONTROL, KeyEvent.VK_SHIFT);
+            TabFrame.awaitFocusOwner(frame.before_, "Ctrl+Shift+Tab did not leave the browser");
+        });
+    }
+
+    // With nothing else to take the focus, the page must go on getting keys.
+    @Test
+    void keysStillArriveAfterTabbingPastTheEndOfTheOnlyComponent() throws Exception {
+        runInFrame(false, (robot, frame) -> {
+            type(robot, KeyEvent.VK_TAB);
+            type(robot, KeyEvent.VK_TAB);
+            assertEquals(Boolean.TRUE, frame.taken_.poll(60, TimeUnit.SECONDS),
+                    "onTakeFocus() was not called");
+            type(robot, KeyEvent.VK_TAB);
+            type(robot, KeyEvent.VK_B);
+            frame.awaitTitle("KEY:b@a", "The page did not get the B key in its first field");
+        });
+    }
+}

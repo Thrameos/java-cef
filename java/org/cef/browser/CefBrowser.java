@@ -28,6 +28,11 @@ public interface CefBrowser {
      * Call to immediately create the underlying browser object. By default the
      * browser object will be created when the parent container is displayed for
      * the first time.
+     * The browser is created asynchronously and may not be available yet when this method returns,
+     * see {@link org.cef.handler.CefLifeSpanHandler#onAfterCreated(CefBrowser)}. If the client is
+     * disposed before the creation starts then no browser is created and neither onAfterCreated()
+     * nor onBeforeClose() is called. The request context that was passed to createBrowser() is
+     * disposed, unless CEF shuts down first.
      */
     public void createImmediately();
 
@@ -400,7 +405,8 @@ public interface CefBrowser {
      * @param nativeResolution whether to return an image at full native resolution (true)
      *      or a scaled-down version whose width and height are equal to the logical size
      *      of the screenshotted browser window
-     * @return the screenshot image
+     * @return the screenshot image. The future fails with an {@link IllegalStateException}
+     *      if the browser is closed or its component is not shown in a window
      * @throws UnsupportedOperationException if not supported
      */
     public CompletableFuture<BufferedImage> createScreenshot(boolean nativeResolution);

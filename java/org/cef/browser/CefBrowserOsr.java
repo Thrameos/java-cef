@@ -24,12 +24,14 @@ import org.cef.handler.CefCursorInfo;
 import org.cef.handler.CefRenderHandler;
 import org.cef.handler.CefScreenInfo;
 
+import java.awt.AWTKeyStroke;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsConfiguration;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
@@ -43,6 +45,7 @@ import java.awt.dnd.DragSourceDropEvent;
 import java.awt.dnd.DropTarget;
 import java.awt.event.FocusEvent;
 import java.awt.event.FocusListener;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
 import java.awt.event.MouseEvent;
@@ -64,6 +67,7 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -97,6 +101,10 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
 
     private CopyOnWriteArrayList<Consumer<CefAcceleratedPaintEvent>> onAcceleratedPaintListeners =
             new CopyOnWriteArrayList<>();
+
+    // The frames that the paint listeners get. Only used on the CEF UI thread.
+    private ByteBuffer viewFrame_;
+    private ByteBuffer popupFrame_;
 
     CefBrowserOsr(CefClient client, String url, boolean transparent, CefRequestContext context,
             CefBrowserSettings settings) {
@@ -327,6 +335,14 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
         });
 
         canvas_.setFocusable(true);
+        // Tab and Shift+Tab are for the page, which calls CefFocusHandler.onTakeFocus()
+        // when the focus leaves it. With Ctrl they move the AWT focus, as in a JTextArea.
+        canvas_.setFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
+                Collections.singleton(
+                        AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK)));
+        canvas_.setFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS,
+                Collections.singleton(AWTKeyStroke.getAWTKeyStroke(
+                        KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK)));
         canvas_.addFocusListener(new FocusListener() {
             @Override
             public void focusLost(FocusEvent e) {
@@ -402,6 +418,25 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
         onAcceleratedPaintListeners.remove(listener);
     }
 
+    // Copies |buffer| to |frame|, or to a new buffer if the size is different, and returns the
+    // copy. The memory of |buffer| is only mapped during onPaint(), and a paint listener that
+    // reads it later would crash the JVM. |frame| is used again because a new buffer for each
+    // paint is much slower.
+    private static ByteBuffer copyFrame(ByteBuffer buffer, ByteBuffer frame) {
+        if (frame == null || frame.capacity() != buffer.capacity()) {
+            frame = ByteBuffer.allocateDirect(buffer.capacity());
+        }
+        frame.duplicate().put(buffer.duplicate());
+        return frame;
+    }
+
+    @Override
+    public synchronized void onBeforeClose() {
+        super.onBeforeClose();
+        // Don't wait for this object to be collected.
+        viewFrame_ = popupFrame_ = null;
+    }
+
     @Override
     public void onPaint(CefBrowser browser, boolean popup, Rectangle[] dirtyRects,
             ByteBuffer buffer, int width, int height) {
@@ -425,8 +460,15 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
             }
         });
         if (!onPaintListeners.isEmpty()) {
+            ByteBuffer frame = copyFrame(buffer, popup ? popupFrame_ : viewFrame_);
+            if (popup) {
+                popupFrame_ = frame;
+            } else {
+                viewFrame_ = frame;
+            }
+            // Listeners can change the position of their buffer, so they don't get |frame| itself.
             CefPaintEvent paintEvent =
-                    new CefPaintEvent(browser, popup, dirtyRects, buffer, width, height);
+                    new CefPaintEvent(browser, popup, dirtyRects, frame.duplicate(), width, height);
             for (Consumer<CefPaintEvent> l : onPaintListeners) {
                 l.accept(paintEvent);
             }
@@ -626,7 +668,16 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
 
         // In order to grab a screenshot of the browser window, we need to get the OpenGL internals
         // from the GLCanvas that displays the browser.
-        GL2 gl = canvas_.getGL().getGL2();
+        GL currentGl = canvas_.getGL();
+        if (isClosed() || currentGl == null) {
+            // There is no GL context before the component is shown in a window.
+            CompletableFuture<BufferedImage> failed = new CompletableFuture<BufferedImage>();
+            failed.completeExceptionally(new IllegalStateException(isClosed()
+                            ? "The browser is closed"
+                            : "No OpenGL context: the browser component is not shown in a window"));
+            return failed;
+        }
+        GL2 gl = currentGl.getGL2();
         int textureId = renderer_.getTextureID();
 
         // This mirrors the two ways in which CefRenderer may render images internally - either via
