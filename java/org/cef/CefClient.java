@@ -73,6 +73,7 @@ public class CefClient extends CefClientHandler
                    CefLifeSpanHandler, CefLoadHandler, CefPrintHandler, CefRenderHandler,
                    CefRequestHandler, CefWindowHandler {
     private HashMap<Integer, CefBrowser> browser_ = new HashMap<Integer, CefBrowser>();
+    private int creatingBrowsers_ = 0; // Guarded by |browser_|.
     private CefContextMenuHandler contextMenuHandler_ = null;
     private CefDialogHandler dialogHandler_ = null;
     private CefDisplayHandler displayHandler_ = null;
@@ -575,6 +576,34 @@ public class CefClient extends CefClientHandler
         return false;
     }
 
+    /**
+     * Called from the (native) main UI thread before a browser is created. Returns false
+     * if this client is disposed. Otherwise the handlers are kept until onCreateEnd().
+     */
+    private boolean onCreateStart(CefBrowser browser) {
+        synchronized (browser_) {
+            if (!isDisposed_) {
+                creatingBrowsers_++;
+                return true;
+            }
+            // A second request for a browser that is open and will be closed as usual.
+            if (browser_.containsValue(browser)) return false;
+        }
+        // The browser will never exist. Let it release its request context.
+        browser.onBeforeClose();
+        return false;
+    }
+
+    /**
+     * Called from the (native) main UI thread after a browser was created or failed to be.
+     */
+    private void onCreateEnd() {
+        synchronized (browser_) {
+            creatingBrowsers_--;
+            if (isDisposed_) cleanupBrowser(-1);
+        }
+    }
+
     @Override
     public void onAfterCreated(CefBrowser browser) {
         if (browser == null) return;
@@ -603,11 +632,16 @@ public class CefClient extends CefClientHandler
     @Override
     public void onBeforeClose(CefBrowser browser) {
         if (browser == null) return;
-        if (lifeSpanHandler_ != null) lifeSpanHandler_.onBeforeClose(browser);
-        browser.onBeforeClose();
+        try {
+            if (lifeSpanHandler_ != null) lifeSpanHandler_.onBeforeClose(browser);
+        } finally {
+            // The browser is gone even if the handler throws, and is not reported again.
+            // The native caller prints the exception.
+            browser.onBeforeClose();
 
-        // remove browser reference
-        cleanupBrowser(browser.getIdentifier());
+            // remove browser reference
+            cleanupBrowser(browser.getIdentifier());
+        }
     }
 
     private void cleanupBrowser(int identifier) {
@@ -628,7 +662,7 @@ public class CefClient extends CefClientHandler
                 return;
             }
 
-            if (browser_.isEmpty() && isDisposed_) {
+            if (browser_.isEmpty() && creatingBrowsers_ == 0 && isDisposed_) {
                 KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener(
                         propertyChangeListener);
                 removeContextMenuHandler(this);
@@ -757,11 +791,11 @@ public class CefClient extends CefClientHandler
 
     @Override
     public Rectangle getViewRect(CefBrowser browser) {
-        if (browser == null) return new Rectangle(0, 0, 0, 0);
+        if (browser == null) return new Rectangle(0, 0, 1, 1);
 
         CefRenderHandler realHandler = browser.getRenderHandler();
         if (realHandler != null) return realHandler.getViewRect(browser);
-        return new Rectangle(0, 0, 0, 0);
+        return new Rectangle(0, 0, 1, 1);
     }
 
     @Override

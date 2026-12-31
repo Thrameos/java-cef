@@ -6,6 +6,7 @@ package org.cef.browser;
 
 import org.cef.CefBrowserSettings;
 import org.cef.CefClient;
+import org.cef.OS;
 import org.cef.browser.CefDevToolsClient.DevToolsException;
 import org.cef.callback.CefDragData;
 import org.cef.callback.CefNativeAdapter;
@@ -47,8 +48,11 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
     private volatile Point inspectAt_ = null;
     private volatile CefDevToolsClient devToolsClient_ = null;
     private boolean closeAllowed_ = false;
+    private boolean closeRefused_ = false;
     private volatile boolean isClosed_ = false;
     private volatile boolean isClosing_ = false;
+    private boolean isCreated_ = false; // Guarded by |closeLock_|.
+    private final Object closeLock_ = new Object();
     private final CefBrowserSettings settings_;
 
     protected CefBrowser_N(CefClient client, String url, CefRequestContext context,
@@ -103,6 +107,11 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
     @Override
     public synchronized void setCloseAllowed() {
         closeAllowed_ = true;
+        if (closeRefused_) {
+            // Let close(true) try again.
+            closeRefused_ = false;
+            isClosing_ = false;
+        }
     }
 
     @Override
@@ -112,6 +121,7 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
             return false;
         }
 
+        closeRefused_ = isClosing_;
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {
@@ -205,6 +215,19 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
      */
     private void notifyBrowserCreated() {
         isPending_ = true;
+    }
+
+    /**
+     * Called from the (native) main UI thread after onAfterCreated().
+     */
+    private void notifyAfterCreated() {
+        synchronized (closeLock_) {
+            isCreated_ = true;
+            if (!isClosing_) return;
+        }
+        // close(true) was called too early. Close the browser in a later task because
+        // CEF is still using it.
+        SwingUtilities.invokeLater(() -> N_Close(true));
     }
 
     /**
@@ -482,8 +505,14 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
 
     @Override
     public void close(boolean force) {
-        if (isClosing_ || isClosed_) return;
-        if (force) isClosing_ = true;
+        synchronized (closeLock_) {
+            if (isClosing_ || isClosed_) return;
+            if (force) {
+                isClosing_ = true;
+                // notifyAfterCreated() will close the browser.
+                if (!isCreated_) return;
+            }
+        }
 
         try {
             N_Close(force);
@@ -771,7 +800,10 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser {
     }
 
     protected final void setParent(long windowHandle, Component canvas) {
-        if (isClosing_ || isClosed_) return;
+        if (isClosed_) return;
+        // On Linux a closing browser still has to leave its canvas. X11 destroys the browser
+        // window together with the canvas, and then CEF never finishes the close.
+        if (isClosing_ && !(OS.isLinux() && canvas == null)) return;
 
         try {
             N_SetParent(windowHandle, canvas);
