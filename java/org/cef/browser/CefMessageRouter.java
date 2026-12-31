@@ -220,7 +220,10 @@ public abstract class CefMessageRouter {
 
     // Called from native code during handling of createNative().
     void setMessageRouterConfig(CefMessageRouterConfig config) {
-        routerConfig_ = config;
+        // Keep a copy, because the caller may change and reuse |config|. Null selects the defaults.
+        routerConfig_ = config == null
+                ? null
+                : new CefMessageRouterConfig(config.jsQueryFunction, config.jsCancelFunction);
     }
 
     // Called from native code during handling of CefClientHandler.[add|remove]MessageRouter().

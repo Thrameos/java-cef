@@ -41,6 +41,8 @@ class MessageRouterConfigReuseTest {
         config.jsQueryFunction = "reusedSecond";
         config.jsCancelFunction = "reusedSecondCancel";
         runTest(first, "reusedFirst", CefMessageRouter.create(config), "reusedSecond");
+        assertEquals("reusedFirst", first.getMessageRouterConfig().jsQueryFunction);
+        assertEquals("reusedFirstCancel", first.getMessageRouterConfig().jsCancelFunction);
     }
 
     @Test
