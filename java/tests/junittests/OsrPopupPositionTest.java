@@ -4,6 +4,7 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.browser.CefBrowser;
@@ -109,12 +110,17 @@ class OsrPopupPositionTest {
             assertTrue(expected.contains(list),
                     "The list is not below its <select> element but at " + list);
 
-            // The list must stay there when the page is painted again.
-            browser.executeJavaScript("document.body.style.background='blue'", TEST_URL, 0);
+            // The list must stay there when the page is painted again. The page gets two colors,
+            // to see that the parts around the list are drawn correctly.
+            browser.executeJavaScript(
+                    "document.body.style.background='linear-gradient(90deg, #00f 250px, #0ff 250px)'",
+                    TEST_URL, 0);
             image = awaitImage(robot, component,
                     img -> find(img, Color.BLUE) != null, "The page was not drawn again");
-            list = find(image, Color.RED);
-            assertTrue(list != null && expected.contains(list), "The list was erased by the page");
+            assertEquals(list, find(image, Color.RED), "The list was erased by the page");
+            assertEquals(new Rectangle(0, 0, 250, image.getHeight()), find(image, Color.BLUE),
+                    "left part of the page");
+            assertEquals(250, find(image, Color.CYAN).x, "right part of the page");
         } finally {
             SwingUtilities.invokeLater(() -> frame.get().terminateTest());
             frame.get().awaitCompletion();
