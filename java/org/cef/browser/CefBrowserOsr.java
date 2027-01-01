@@ -671,8 +671,8 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
 
                 for (int y = 0; y < height; y++) {
                     for (int x = 0; x < width; x++) {
-                        // The OpenGL functions only support RGBA, while Java BufferedImage uses
-                        // ARGB. We must convert.
+                        // The buffer holds RGBA, while Java BufferedImage uses ARGB. We must
+                        // convert.
                         int r = (buffer.get() & 0xff);
                         int g = (buffer.get() & 0xff);
                         int b = (buffer.get() & 0xff);
