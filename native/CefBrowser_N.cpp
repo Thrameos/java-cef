@@ -830,12 +830,13 @@ Java_org_cef_browser_CefBrowser_1N_N_1GetZoomLevel(JNIEnv* env, jobject obj) {
     result = host->GetZoomLevel();
   else {
     auto request = std::make_shared<ZoomLevelRequest>();
-    CefPostTask(TID_UI, base::BindOnce(getZoomLevel, host, request));
-    std::unique_lock<std::mutex> lock(request->lock);
-    request->cond.wait_for(lock, std::chrono::seconds(1),
-                           [&request] { return request->done; });
-    // Still 0.0 if the UI thread didn't answer in time.
-    result = request->result;
+    if (CefPostTask(TID_UI, base::BindOnce(getZoomLevel, host, request))) {
+      std::unique_lock<std::mutex> lock(request->lock);
+      request->cond.wait_for(lock, std::chrono::seconds(1),
+                             [&request] { return request->done; });
+      // Still 0.0 if the UI thread didn't answer in time.
+      result = request->result;
+    }
   }
   return result;
 }
