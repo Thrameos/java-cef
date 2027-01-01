@@ -51,6 +51,7 @@ class DownloadHandlerTest {
         String url = "https://download.test/" + name;
         CountDownLatch before = new CountDownLatch(1);
         CountDownLatch complete = new CountDownLatch(1);
+        CountDownLatch canceled = new CountDownLatch(1);
         AtomicReference<String> fullPath = new AtomicReference<>();
 
         TestFrame frame = new TestFrame() {
@@ -74,6 +75,7 @@ class DownloadHandlerTest {
                             fullPath.set(item.getFullPath());
                             complete.countDown();
                         }
+                        if (item.isCanceled()) canceled.countDown();
                     }
                 });
                 createBrowser(url, true /* useOSR */);
@@ -82,14 +84,16 @@ class DownloadHandlerTest {
 
         try {
             assertTrue(before.await(10, TimeUnit.SECONDS), "onBeforeDownload was not called");
-            for (int i = 0; i < 20 && complete.getCount() > 0; ++i) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (complete.getCount() > 0 && System.nanoTime() < deadline) {
                 System.gc();
                 System.runFinalization();
-                complete.await(100, TimeUnit.MILLISECONDS);
+                if (canceled.await(100, TimeUnit.MILLISECONDS)) break;
             }
             if (fullPath.get() != null) downloaded_ = new File(fullPath.get());
             assertEquals(1, complete.getCount(),
                     "download continued without Continue() into " + fullPath.get());
+            assertEquals(0, canceled.getCount(), "The download was not canceled");
         } finally {
             frame.terminateTest();
             frame.awaitCompletion();
