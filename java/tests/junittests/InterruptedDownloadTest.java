@@ -32,8 +32,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-// CefDownloadItem.isCanceled() "returns true if the download has been canceled
-// or interrupted".
+// An application must be able to tell a download that failed from one that it canceled.
 @ExtendWith(TestSetupExtension.class)
 class InterruptedDownloadTest {
     private static final int SENT = 64 * 1024;
@@ -42,6 +41,7 @@ class InterruptedDownloadTest {
     private static class EndState {
         boolean complete;
         boolean canceled;
+        boolean interrupted;
         long total;
     }
 
@@ -102,6 +102,7 @@ class InterruptedDownloadTest {
                             EndState state = new EndState();
                             state.complete = item.isComplete();
                             state.canceled = item.isCanceled();
+                            state.interrupted = item.isInterrupted();
                             state.total = item.getTotalBytes();
                             end.complete(state);
                         }
@@ -132,20 +133,21 @@ class InterruptedDownloadTest {
         }
     }
 
-    // Control: the application cancels the same download.
+    // The application cancels the same download.
     @Test
     void canceledDownloadIsCanceled() throws Exception {
         EndState state = download(true);
         assertFalse(state.complete);
         assertTrue(state.canceled);
+        assertFalse(state.interrupted);
     }
 
     @Test
-    void interruptedDownloadIsCanceled() throws Exception {
+    void interruptedDownloadIsInterrupted() throws Exception {
         EndState state = download(false);
         assertFalse(state.complete, "The download is complete");
         assertEquals(4 * SENT, state.total);
-        assertTrue(state.canceled,
-                "The connection was reset during the download, but isCanceled() is false");
+        assertTrue(state.interrupted, "The connection was reset during the download");
+        assertFalse(state.canceled);
     }
 }
