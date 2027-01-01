@@ -29,6 +29,8 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -69,15 +71,22 @@ class OsrPopupScaleTest {
     private static String runChild(int scale) throws Exception {
         Path dir = Files.createTempDirectory("jcef");
         File output = dir.resolve("output.txt").toFile();
-        ProcessBuilder builder = new ProcessBuilder(
-                System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
-                "-Dsun.java2d.uiScale=" + scale,
-                "-Djava.library.path=" + System.getProperty("java.library.path"), "-cp",
-                location(CefApp.class) + File.pathSeparator + location(Child.class)
-                        + File.pathSeparator + location(GlueGenVersion.class) + File.pathSeparator
-                        + location(GLProfile.class) + File.pathSeparator
-                        + location(Assertions.class),
-                Child.class.getName(), String.valueOf(scale), dir.resolve("cache").toString());
+        List<String> command = new ArrayList<>();
+        command.add(
+                System.getProperty("java.home") + File.separator + "bin" + File.separator + "java");
+        // JOGL needs this package on Java 9 and later.
+        if (!System.getProperty("java.version").startsWith("1."))
+            command.add("--add-exports=java.desktop/sun.awt=ALL-UNNAMED");
+        command.add("-Dsun.java2d.uiScale=" + scale);
+        command.add("-Djava.library.path=" + System.getProperty("java.library.path"));
+        command.add("-cp");
+        command.add(location(CefApp.class) + File.pathSeparator + location(Child.class)
+                + File.pathSeparator + location(GlueGenVersion.class) + File.pathSeparator
+                + location(GLProfile.class) + File.pathSeparator + location(Assertions.class));
+        command.add(Child.class.getName());
+        command.add(String.valueOf(scale));
+        command.add(dir.resolve("cache").toString());
+        ProcessBuilder builder = new ProcessBuilder(command);
         // Without hardware OpenGL the position of the list is not used at all. This makes
         // Mesa hide that it is a software renderer.
         builder.environment().put("force_gl_renderer", "Test renderer");
