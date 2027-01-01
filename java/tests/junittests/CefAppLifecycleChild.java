@@ -13,6 +13,9 @@ import org.cef.handler.CefAppHandlerAdapter;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -49,6 +52,24 @@ public class CefAppLifecycleChild {
         settings.root_cache_path = cachePath;
 
         switch (mode) {
+            case "late-args": {
+                CefApp.getInstance();
+                CefApp app = CefApp.getInstance(new String[] {"--late-switch"});
+                // A later call without args keeps them.
+                CefApp.getInstance(settings);
+                List<Object> switches = new ArrayList<>();
+                app.onBeforeCommandLineProcessing("",
+                        (CefCommandLine) Proxy.newProxyInstance(
+                                CefCommandLine.class.getClassLoader(),
+                                new Class<?>[] {CefCommandLine.class}, (proxy, method, params) -> {
+                                    if (method.getName().equals("appendSwitch"))
+                                        switches.add(params[0]);
+                                    return null;
+                                }));
+                System.out.println("RESULT " + switches);
+                shutdown(app);
+                break;
+            }
             case "late-settings": {
                 // getInstance() first (e.g. to query the version), then pass
                 // settings while still in the NEW state.

@@ -66,6 +66,12 @@ class CefAppLifecycleTest {
     }
 
     @Test
+    void argsPassedAfterGetInstanceAreApplied(@TempDir Path tmp) throws Exception {
+        List<String> out = run(child(tmp, "late-args", tmp.resolve("cache").toString()).start());
+        assertEquals("[late-switch]", find(out, "RESULT "));
+    }
+
+    @Test
     void settingsPassedAfterGetInstanceAreApplied(@TempDir Path tmp) throws Exception {
         Path cache = tmp.resolve("cache");
         Path home = tmp.resolve("home");
