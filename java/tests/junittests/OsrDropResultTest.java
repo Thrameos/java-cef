@@ -412,8 +412,9 @@ class OsrDropResultTest {
             AtomicBoolean cancel = new AtomicBoolean(true);
             CountDownLatch cancelled = new CountDownLatch(1);
             frame.client_.addDragHandler((browser, dragData, mask) -> {
+                boolean result = cancel.get();
                 cancelled.countDown();
-                return cancel.get();
+                return result;
             });
             frame.dragEnter(LEFT, MOVE);
             for (int i = 0; i < 10; ++i) frame.dragOver(LEFT, MOVE);
@@ -461,6 +462,18 @@ class OsrDropResultTest {
             frame.dragOver(LEFT, MOVE);
             frame.awaitAnswer();
             assertEquals(REJECTED, frame.drop(RIGHT, MOVE));
+        });
+    }
+
+    // The answer is for a move, but the user changed the action just before the drop.
+    @Test
+    void moveIsNotReportedForCopyWithoutDragOver() throws Exception {
+        runTest(ACCEPT_MOVE, frame -> {
+            assertEquals(MOVE, frame.dragAndDropAccepted(LEFT, MOVE));
+            frame.dragEnter(LEFT, MOVE);
+            frame.dragOver(LEFT, MOVE);
+            frame.awaitAnswer();
+            assertEquals(REJECTED, frame.drop(LEFT, COPY));
         });
     }
 

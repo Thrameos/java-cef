@@ -20,13 +20,14 @@ import java.io.File;
 import java.util.List;
 
 class CefDropTargetListener implements DropTargetListener {
+    private static final int NOT_ANSWERED = -1;
+    private static final long LOST_ANSWER_NANOS = 10_000_000_000L;
+
     private CefBrowser_N browser_;
     private CefDragData dragData_ = null;
     private int dragOperations_ = CefDragData.DragOperations.DRAG_OPERATION_COPY;
     private int dragModifiers_ = EventFlags.EVENTFLAG_NONE;
     private Point lastLocation_ = null;
-    private static final int NOT_ANSWERED = -1;
-    private static final long LOST_ANSWER_NANOS = 10_000_000_000L;
     // The page's answer for the last location and action, as a DnDConstants action.
     private int pageAction_ = NOT_ANSWERED;
     // CEF normally answers each dragEnter and dragOver once, later and in order. Of the
@@ -45,8 +46,8 @@ class CefDropTargetListener implements DropTargetListener {
     public void dragEnter(DropTargetDragEvent event) {
         CreateDragData(event);
         synchronized (this) {
-            // The page may still answer the previous drag. Stop waiting for that at some point,
-            // because a lost answer would otherwise make every later answer look old.
+            // The page may still answer the previous drag. Stop waiting for that after a pause,
+            // because a lost answer makes every later answer look old and every move fail.
             if (System.nanoTime() - lastQuestionTime_ > LOST_ANSWER_NANOS) pendingAnswers_ = 0;
             lastLocation_ = null;
         }
@@ -78,7 +79,7 @@ class CefDropTargetListener implements DropTargetListener {
     }
 
     private synchronized void expectAnswer(Point location) {
-        // AWT repeats the last dragOver just before a drop. The answer stays valid then.
+        // AWT can repeat the last dragOver just before a drop. The answer stays valid then.
         if (!location.equals(lastLocation_)) {
             lastLocation_ = location;
             pageAction_ = NOT_ANSWERED;
@@ -128,7 +129,10 @@ class CefDropTargetListener implements DropTargetListener {
         AssertDragData();
         int action;
         synchronized (this) {
-            action = event.getLocation().equals(lastLocation_) ? pageAction_ : NOT_ANSWERED;
+            // The page was asked about the last location and action.
+            boolean asked = event.getLocation().equals(lastLocation_)
+                    && event.getDropAction() == CefBrowserOsr.getDndAction(dragOperations_);
+            action = asked ? pageAction_ : NOT_ANSWERED;
         }
         if (action == NOT_ANSWERED) {
             // Waiting for the answer could block the EDT. The page may still refuse, and the
