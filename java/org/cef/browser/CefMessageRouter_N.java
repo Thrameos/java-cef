@@ -14,9 +14,12 @@ import java.util.Set;
 class CefMessageRouter_N extends CefMessageRouter implements CefNative {
     // Used internally to store a pointer to the CEF object.
     private long N_CefHandle = 0;
-    // The handlers to remove when the router is disposed.
+    // Orders all changes of the handlers. Lock the monitor of the handler first: native code
+    // needs it, and dispose() must not wait for it.
+    private final Object lock_ = new Object();
+    // The registered handlers, compared by identity as in native code. Protected by |lock_|.
     private final Set<CefMessageRouterHandler> handlers_ =
-            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+            Collections.newSetFromMap(new IdentityHashMap<>());
 
     @Override
     public void setNativeRef(String identifer, long nativeRef) {
@@ -44,12 +47,10 @@ class CefMessageRouter_N extends CefMessageRouter implements CefNative {
     @Override
     public void dispose() {
         try {
-            // A registered handler is never garbage collected. Use a copy, because removing a
-            // handler waits for its monitor and must not block other calls meanwhile.
-            for (Object handler : handlers_.toArray()) {
-                removeHandler((CefMessageRouterHandler) handler);
+            synchronized (lock_) {
+                handlers_.clear();
+                N_Dispose(N_CefHandle);
             }
-            N_Dispose(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();
         }
@@ -57,10 +58,15 @@ class CefMessageRouter_N extends CefMessageRouter implements CefNative {
 
     @Override
     public boolean addHandler(CefMessageRouterHandler handler, boolean first) {
+        if (handler == null) return false;
         try {
-            if (!N_AddHandler(N_CefHandle, handler, first)) return false;
-            handlers_.add(handler);
-            return true;
+            synchronized (handler) {
+                synchronized (lock_) {
+                    if (!N_AddHandler(N_CefHandle, handler, first)) return false;
+                    handlers_.add(handler);
+                    return true;
+                }
+            }
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();
             return false;
@@ -69,10 +75,16 @@ class CefMessageRouter_N extends CefMessageRouter implements CefNative {
 
     @Override
     public boolean removeHandler(CefMessageRouterHandler handler) {
+        if (handler == null) return false;
         try {
-            // The handler is removed later on the UI thread, which is too late for the result.
-            if (!handlers_.remove(handler)) return false;
-            return N_RemoveHandler(N_CefHandle, handler);
+            synchronized (handler) {
+                synchronized (lock_) {
+                    // The native removal is asynchronous and cannot report whether the handler
+                    // was registered.
+                    return handlers_.contains(handler) && N_RemoveHandler(N_CefHandle, handler)
+                            && handlers_.remove(handler);
+                }
+            }
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();
             return false;

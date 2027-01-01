@@ -13,6 +13,9 @@ import org.cef.handler.CefMessageRouterHandlerAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.FutureTask;
+
 // removeHandler() returns true only if the handler was removed.
 @ExtendWith(TestSetupExtension.class)
 class RemoveHandlerResultTest {
@@ -24,8 +27,8 @@ class RemoveHandlerResultTest {
         try {
             assertTrue(first.addHandler(handler, true));
             assertFalse(second.removeHandler(handler), "The second router never had the handler");
+            assertTrue(first.removeHandler(handler), "The first router lost the handler");
         } finally {
-            first.removeHandler(handler);
             first.dispose();
             second.dispose();
         }
@@ -54,5 +57,27 @@ class RemoveHandlerResultTest {
             router.dispose();
         }
         assertFalse(router.removeHandler(handler), "The router was disposed");
+    }
+
+    @Test
+    void onlyOneOfTwoConcurrentRemovalsSucceeds() throws Exception {
+        CefMessageRouter router = CefMessageRouter.create();
+        CefMessageRouterHandler handler = new CefMessageRouterHandlerAdapter() {};
+        try {
+            for (int i = 0; i < 1000; i++) {
+                assertTrue(router.addHandler(handler, true));
+                CyclicBarrier start = new CyclicBarrier(2);
+                FutureTask<Boolean> removal = new FutureTask<>(() -> {
+                    start.await();
+                    return router.removeHandler(handler);
+                });
+                new Thread(removal).start();
+                start.await();
+                boolean removed = router.removeHandler(handler);
+                assertTrue(removed ^ removal.get(), "Exactly one call must remove the handler");
+            }
+        } finally {
+            router.dispose();
+        }
     }
 }
