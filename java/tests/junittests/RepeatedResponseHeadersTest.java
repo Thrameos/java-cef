@@ -5,6 +5,7 @@
 package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.sun.net.httpserver.HttpServer;
 
@@ -102,5 +103,18 @@ class RepeatedResponseHeadersTest {
     void repeatedSetCookie() throws Exception {
         checkValues(load("Set-Cookie", "first=1", "Set-Cookie", "second=2"), "Set-Cookie",
                 "first=1", "second=2");
+    }
+
+    // CefRequest has the same method.
+    @Test
+    void requestHeaders() {
+        CefRequest request = CefRequest.create();
+        request.setHeaderByName("X-Test", "one", true);
+        request.setReferrer(
+                "https://referrer.test/", CefRequest.ReferrerPolicy.REFERRER_POLICY_DEFAULT);
+        Map<String, List<String>> headers = request.getHeaderFields();
+        checkValues(headers, "x-test", "one");
+        assertNull(headers.get("Referer"));
+        request.dispose();
     }
 }

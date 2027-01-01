@@ -423,16 +423,18 @@ public abstract class CefRequest {
 
     /**
      * Get the header values. The map keeps one value for each name. Use
-     * getHeaderFields() to get all values.
+     * getHeaderFields() to get all values. The Referer value is not included.
      */
     public abstract void getHeaderMap(Map<String, String> headerMap);
 
     /**
-     * Get all values of all request header fields. Unlike getHeaderMap() this keeps
-     * the values of repeated headers, in the order in which CEF reports them.
+     * Get all values of the request header fields. Unlike getHeaderMap() this keeps
+     * the values of repeated headers, in the order in which CEF reports them. The
+     * Referer value is not included, use getReferrerURL() instead.
      *
      * @return A new map from header name to values. Names are compared without
-     *         regard to case. Changing the map does not change the request.
+     *         regard to case, and null is not a valid name. Changing the map does
+     *         not change the request.
      */
     public Map<String, List<String>> getHeaderFields() {
         return HeaderFields.collect(this::getHeaderMap);

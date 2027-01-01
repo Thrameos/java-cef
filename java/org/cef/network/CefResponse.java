@@ -122,7 +122,8 @@ public abstract class CefResponse {
      * reports them.
      *
      * @return A new map from header name to values. Names are compared without
-     *         regard to case. Changing the map does not change the response.
+     *         regard to case, and null is not a valid name. Changing the map does
+     *         not change the response.
      */
     public Map<String, List<String>> getHeaderFields() {
         return HeaderFields.collect(this::getHeaderMap);
