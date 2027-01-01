@@ -20,6 +20,8 @@ import org.cef.handler.CefLoadHandlerAdapter;
 import org.cef.handler.CefPrintHandlerAdapter;
 import org.cef.misc.CefPrintSettings;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.awt.Dimension;
 import java.awt.Rectangle;
@@ -38,18 +40,19 @@ import javax.swing.Timer;
 
 // Every onPrintStart() must be followed by an onPrintReset(), even if the browser
 // closes while the print dialog is open.
+@EnabledOnOs(OS.LINUX) // CefPrintHandler is only used there.
 class PrintResetAfterCloseTest {
     @Test
     void browserClosesBeforeDialog() throws Exception {
         assertTrue(runChild("closeFirst").contains("RESULT starts=1 resets=1"),
-                "onPrintReset() was not called");
+                "onPrintReset() was not called with the browser of onPrintStart()");
     }
 
     // Control: cancel the dialog, then close the browser.
     @Test
     void dialogClosesBeforeBrowser() throws Exception {
         assertTrue(runChild("cancelFirst").contains("RESULT starts=1 resets=1"),
-                "onPrintReset() was not called");
+                "onPrintReset() was not called with the browser of onPrintStart()");
     }
 
     // Runs |mode| in a child JVM, which ends by itself, and returns its output.
@@ -110,6 +113,7 @@ class PrintResetAfterCloseTest {
     public static class Child {
         private static int starts_ = 0;
         private static int resets_ = 0;
+        private static CefBrowser printing_;
 
         public static void main(String[] args) throws Exception {
             startWatchdog();
@@ -130,6 +134,7 @@ class PrintResetAfterCloseTest {
                 public void onPrintStart(CefBrowser browser) {
                     System.out.println("onPrintStart");
                     starts_++;
+                    printing_ = browser;
                 }
 
                 @Override
@@ -159,7 +164,8 @@ class PrintResetAfterCloseTest {
                 @Override
                 public void onPrintReset(CefBrowser browser) {
                     System.out.println("onPrintReset");
-                    resets_++;
+                    // It must be the browser that onPrintStart() received.
+                    if (browser == printing_) resets_++;
                     if (!closeFirst) SwingUtilities.invokeLater(() -> close(browser));
                 }
             });

@@ -47,7 +47,7 @@ class PrintHandler : public CefPrintHandler {
 
   // Java browsers of the print jobs in progress, by browser identifier. Only
   // accessed on the browser process UI thread.
-  std::map<int, std::unique_ptr<ScopedJNIObjectGlobal>> printing_browsers_;
+  std::multimap<int, std::unique_ptr<ScopedJNIObjectGlobal>> printing_browsers_;
 
   // Include the default reference counting implementation.
   IMPLEMENT_REFCOUNTING(PrintHandler);
