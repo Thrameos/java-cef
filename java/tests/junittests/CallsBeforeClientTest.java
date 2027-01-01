@@ -33,6 +33,7 @@ import org.cef.network.CefRequest;
 import org.cef.network.CefResponse;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.function.Executable;
 
 import java.io.File;
@@ -55,6 +56,7 @@ import javax.swing.SwingUtilities;
 // CEF starts with the first CefApp.createClient(). A call that needs CEF before
 // that must throw instead of ending the process. Each case needs its own JVM
 // because CEF starts once per process.
+@DisabledOnOs(org.junit.jupiter.api.condition.OS.MAC) // The child JVM would need the app bundle.
 class CallsBeforeClientTest {
     private static final String URL = "https://jcef.test/early-router.html";
 
