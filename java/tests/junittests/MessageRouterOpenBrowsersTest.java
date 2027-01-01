@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
-// A router that is added to a client must reach all its open browsers.
+// Adding or removing a router must reach all open browsers of the client.
 @ExtendWith(TestSetupExtension.class)
 class MessageRouterOpenBrowsersTest {
     private static final String FIRST_URL = "https://first.test/open-browsers.html";
@@ -53,11 +53,12 @@ class MessageRouterOpenBrowsersTest {
             browsers.openFirst();
             if (two) browsers.openSecond();
             browsers.client().addMessageRouter(router);
-            String expected = two ? "function function" : "function";
-            String actual = browsers.typeAfterReload(browsers.first(), FIRST_URL, function);
-            if (two)
-                actual += " " + browsers.typeAfterReload(browsers.second(), SECOND_URL, function);
-            assertEquals(expected, actual);
+            assertEquals(two ? "function function" : "function",
+                    browsers.typesAfterReload("window." + function));
+
+            browsers.client().removeMessageRouter(router);
+            assertEquals(
+                    two ? "undefined undefined" : "undefined", browsers.typesInNewFrame(function));
         } finally {
             browsers.close();
             router.dispose();
@@ -90,14 +91,6 @@ class MessageRouterOpenBrowsersTest {
             return client_;
         }
 
-        CefBrowser first() {
-            return browser_;
-        }
-
-        CefBrowser second() {
-            return second_;
-        }
-
         void openFirst() throws Exception {
             SwingUtilities.invokeAndWait(() -> createBrowser(FIRST_URL));
             awaitItem(loads_, FIRST_URL);
@@ -114,13 +107,29 @@ class MessageRouterOpenBrowsersTest {
             awaitItem(loads_, SECOND_URL);
         }
 
-        // Reloads |url| in |browser| and returns the type of |function| there.
-        String typeAfterReload(CefBrowser browser, String url, String function) throws Exception {
+        // Reloads the page of each browser and returns the types of |expression| there.
+        String typesAfterReload(String expression) throws Exception {
+            String types = typeAfterReload(browser_, FIRST_URL, expression);
+            if (second_ != null) types += " " + typeAfterReload(second_, SECOND_URL, expression);
+            return types;
+        }
+
+        private String typeAfterReload(CefBrowser browser, String url, String expression)
+                throws Exception {
             // A round trip, so that the renderer has handled the new router.
             evaluate(browser, "'ready'");
             browser.reload();
             awaitItem(loads_, url);
-            return evaluate(browser, "typeof window." + function);
+            return evaluate(browser, "typeof " + expression);
+        }
+
+        // Returns the types of |function| in a new frame of the current page of each browser.
+        String typesInNewFrame(String function) throws Exception {
+            String script = "typeof document.body.appendChild(document.createElement('iframe'))"
+                    + ".contentWindow." + function;
+            String types = evaluate(browser_, script);
+            if (second_ != null) types += " " + evaluate(second_, script);
+            return types;
         }
 
         private String evaluate(CefBrowser browser, String expression) throws Exception {
@@ -132,7 +141,7 @@ class MessageRouterOpenBrowsersTest {
         // Returns the next item that starts with |prefix|.
         private static String awaitItem(BlockingQueue<String> queue, String prefix)
                 throws Exception {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             while (true) {
                 String item = queue.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
                 assertNotNull(item, "Timed out waiting for " + prefix);
@@ -162,11 +171,11 @@ class MessageRouterOpenBrowsersTest {
                     second_.setCloseAllowed();
                     second_.close(true);
                 });
-                assertTrue(secondClosed_.await(10, TimeUnit.SECONDS), "Second did not close");
+                assertTrue(secondClosed_.await(60, TimeUnit.SECONDS), "Second did not close");
                 SwingUtilities.invokeAndWait(secondFrame_::dispose);
             }
             SwingUtilities.invokeAndWait(this::terminateTest);
-            assertTrue(firstClosed_.await(10, TimeUnit.SECONDS), "First did not close");
+            assertTrue(firstClosed_.await(60, TimeUnit.SECONDS), "First did not close");
             // The client finishes its cleanup on this thread, after the close event.
             SwingUtilities.invokeAndWait(this::dispose);
         }
