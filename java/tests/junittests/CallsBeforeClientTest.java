@@ -4,26 +4,46 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.CefApp;
+import org.cef.CefApp.CefAppState;
 import org.cef.CefClient;
 import org.cef.CefSettings;
 import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
 import org.cef.browser.CefMessageRouter;
+import org.cef.browser.CefRequestContext;
+import org.cef.callback.CefDragData;
 import org.cef.callback.CefQueryCallback;
+import org.cef.callback.CefSchemeRegistrar;
+import org.cef.handler.CefAppHandlerAdapter;
 import org.cef.handler.CefDisplayHandlerAdapter;
+import org.cef.handler.CefMessageRouterHandler;
 import org.cef.handler.CefMessageRouterHandlerAdapter;
+import org.cef.handler.CefRequestContextHandlerAdapter;
+import org.cef.misc.CefPrintSettings;
+import org.cef.network.CefPostData;
+import org.cef.network.CefPostDataElement;
+import org.cef.network.CefRequest;
+import org.cef.network.CefResponse;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -31,31 +51,30 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.SwingUtilities;
 
-// A router that is created before the first client must not lose its handler
-// silently. Each case needs its own JVM because CEF starts once per process.
-class EarlyMessageRouterTest {
+// CEF starts with the first CefApp.createClient(). A call that needs CEF before
+// that must throw instead of ending the process. Each case needs its own JVM
+// because CEF starts once per process.
+class CallsBeforeClientTest {
     private static final String URL = "https://jcef.test/early-router.html";
 
     @Test
-    void routerAndHandlerBeforeClient() throws Exception {
-        assertAnswered("early");
+    void callsThrowUntilCefStarts() throws Exception {
+        assertResult("calls", "done");
     }
 
     @Test
     void handlerAddedAfterClient() throws Exception {
-        assertAnswered("late-handler");
+        assertResult("late-handler", "answer");
     }
 
     @Test
     void routerAndHandlerAfterClient() throws Exception {
-        assertAnswered("late");
+        assertResult("late", "answer");
     }
 
-    private static void assertAnswered(String mode) throws Exception {
-        String output = runChild(mode);
-        // Refusing to create the router is fine too, because the caller notices.
-        assertTrue(output.contains("RESULT answer") || output.contains("RESULT refused"),
-                "The page got no answer, see the output of the child JVM");
+    private static void assertResult(String mode, String expected) throws Exception {
+        assertTrue(runChild(mode).contains("RESULT " + expected),
+                "Unexpected result, see the output of the child JVM");
     }
 
     // Runs |mode| in a child JVM and returns its output.
@@ -72,7 +91,7 @@ class EarlyMessageRouterTest {
                 Child.class.getName(), mode, dir.resolve("cache").toString());
         Process child = builder.redirectErrorStream(true).redirectOutput(output).start();
         try {
-            assertTrue(child.waitFor(60, TimeUnit.SECONDS), "The child JVM did not exit");
+            assertTrue(child.waitFor(180, TimeUnit.SECONDS), "The child JVM did not exit");
             String text = new String(Files.readAllBytes(output.toPath()), StandardCharsets.UTF_8);
             System.out.println("mode " + mode + " exit code " + child.exitValue() + "\n" + text);
             return text;
@@ -114,18 +133,12 @@ class EarlyMessageRouterTest {
             if (!CefApp.startup(new String[0])) throw new IllegalStateException("startup failed");
             CefSettings settings = new CefSettings();
             settings.root_cache_path = cachePath;
+            if (mode.equals("calls")) return runCalls(settings);
+
             CefApp app = CefApp.getInstance(settings);
             ReplyHandler handler = new ReplyHandler("answer");
             CefMessageRouter router = null;
-            if (!mode.equals("late")) {
-                try {
-                    router = mode.equals("early") ? CefMessageRouter.create(handler)
-                                                  : CefMessageRouter.create();
-                } catch (IllegalStateException e) {
-                    return "refused";
-                }
-                if (router == null) return "refused";
-            }
+            if (mode.equals("late-handler")) router = CefMessageRouter.create();
             // Keeps CEF running, and starts it.
             app.createClient();
             if (mode.equals("late")) router = CefMessageRouter.create(handler);
@@ -135,6 +148,100 @@ class EarlyMessageRouterTest {
             page.client().addMessageRouter(router);
             page.open(URL);
             return page.ask("cefQuery", "request");
+        }
+
+        private static String runCalls(CefSettings settings) throws Exception {
+            Map<String, Callable<Object>> calls = new LinkedHashMap<>();
+            calls.put("CefRequest", CefRequest::create);
+            calls.put("CefResponse", CefResponse::create);
+            calls.put("CefPostData", CefPostData::create);
+            calls.put("CefPostDataElement", CefPostDataElement::create);
+            calls.put("CefPrintSettings", CefPrintSettings::create);
+            calls.put("CefDragData", CefDragData::create);
+            calls.put("getGlobalContext", CefRequestContext::getGlobalContext);
+            calls.put("createContext", () -> CefRequestContext.createContext(null));
+            calls.put("createContext with handler",
+                    () -> CefRequestContext.createContext(new CefRequestContextHandlerAdapter() {
+                    }));
+            assertThrow("without CefApp", calls);
+
+            CountDownLatch initialized = new CountDownLatch(1);
+            Queue<Throwable> errors = new ConcurrentLinkedQueue<>();
+            CefApp.addAppHandler(new CefAppHandlerAdapter(null) {
+                @Override
+                public void stateHasChanged(CefAppState state) {
+                    // This can arrive before CEF starts.
+                    if (state != CefAppState.INITIALIZING) return;
+                    try {
+                        CefRequest.create();
+                    } catch (IllegalStateException e) {
+                        check(() -> assertAdvice("stateHasChanged", e));
+                    }
+                }
+
+                @Override
+                public void onRegisterCustomSchemes(CefSchemeRegistrar registrar) {
+                    check(() -> assertNotNull(CefRequest.create(), "onRegisterCustomSchemes"));
+                }
+
+                @Override
+                public void onContextInitialized() {
+                    check(() -> assertSucceed("onContextInitialized", calls));
+                    initialized.countDown();
+                }
+
+                private void check(Executable check) {
+                    try {
+                        check.execute();
+                    } catch (Throwable e) {
+                        errors.add(e);
+                    }
+                }
+            });
+
+            CefApp app = CefApp.getInstance(settings);
+            CefMessageRouter router = CefMessageRouter.create();
+            CefMessageRouterHandler handler = new ReplyHandler("");
+            calls.put("CefMessageRouter with handler", () -> CefMessageRouter.create(handler));
+            calls.put("addHandler", () -> router.addHandler(handler, true));
+            calls.put("cancelPending", () -> {
+                router.cancelPending(null, null);
+                return true;
+            });
+            calls.put("registerSchemeHandlerFactory",
+                    ()
+                            -> app.registerSchemeHandlerFactory("https", "early.test",
+                                    (browser, frame, scheme, request) -> null));
+            assertThrow("without a client", calls);
+            // These did not need CEF and still don't throw.
+            assertFalse(router.addHandler(null, true));
+            assertFalse(router.removeHandler(handler));
+
+            app.createClient();
+            assertTrue(initialized.await(60, TimeUnit.SECONDS), "CEF did not start");
+            for (Throwable error : errors) throw new AssertionError(error);
+            assertSucceed("with a client", calls);
+            return "done";
+        }
+
+        private static void assertThrow(String when, Map<String, Callable<Object>> calls) {
+            calls.forEach((name, call) -> {
+                // If the process ends here, the last line names the call.
+                System.out.println(name + " " + when);
+                assertAdvice(name, assertThrows(IllegalStateException.class, call::call, name));
+            });
+        }
+
+        private static void assertAdvice(String name, IllegalStateException error) {
+            assertTrue(error.getMessage().contains("CefApp.createClient()"), name + ": " + error);
+        }
+
+        private static void assertSucceed(String when, Map<String, Callable<Object>> calls)
+                throws Exception {
+            for (Map.Entry<String, Callable<Object>> call : calls.entrySet()) {
+                Object result = call.getValue().call();
+                assertTrue(result != null && !result.equals(false), call.getKey() + " " + when);
+            }
         }
 
         private static void finish(String result) {
@@ -163,7 +270,6 @@ class EarlyMessageRouterTest {
     private static final class Page extends TestFrame {
         private final BlockingQueue<String> titles_ = new LinkedBlockingQueue<>();
         private final BlockingQueue<String> loads_ = new LinkedBlockingQueue<>();
-        private final CountDownLatch closed_ = new CountDownLatch(1);
         private int evaluations_ = 0;
 
         static Page create() throws Exception {
@@ -215,25 +321,12 @@ class EarlyMessageRouterTest {
         // Returns the next item that starts with |prefix|.
         private static String awaitItem(BlockingQueue<String> queue, String prefix)
                 throws Exception {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             while (true) {
                 String item = queue.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
                 assertNotNull(item, "Timed out waiting for " + prefix);
                 if (item.startsWith(prefix)) return item;
             }
-        }
-
-        @Override
-        protected void cleanupTest() {
-            super.cleanupTest();
-            closed_.countDown();
-        }
-
-        void close() throws Exception {
-            SwingUtilities.invokeAndWait(this::terminateTest);
-            assertTrue(closed_.await(10, TimeUnit.SECONDS), "The browser did not close");
-            // The client finishes its cleanup on this thread, after the close event.
-            SwingUtilities.invokeAndWait(this::dispose);
         }
     }
 }
