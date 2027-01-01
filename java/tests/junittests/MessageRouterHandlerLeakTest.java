@@ -8,15 +8,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.cef.CefApp;
+import org.cef.CefClient;
 import org.cef.browser.CefMessageRouter;
 import org.cef.handler.CefMessageRouterHandler;
 import org.cef.handler.CefMessageRouterHandlerAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.lang.ref.PhantomReference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
-import java.util.concurrent.CountDownLatch;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 // Disposing a router must release its handlers.
@@ -35,7 +41,7 @@ class MessageRouterHandlerLeakTest {
     }
 
     @Test
-    void disposeReleasesSharedHandlerWithLastRouter() throws Exception {
+    void disposeKeepsHandlerOfOtherRouter() throws Exception {
         CefMessageRouter first = CefMessageRouter.create();
         CefMessageRouter second = CefMessageRouter.create();
         CefMessageRouterHandler handler = new EmptyHandler();
@@ -44,9 +50,19 @@ class MessageRouterHandlerLeakTest {
         first.dispose();
         assertTrue(second.removeHandler(handler), "The second router lost the handler");
         second.dispose();
-        WeakReference<CefMessageRouterHandler> reference = new WeakReference<>(handler, collected_);
-        handler = null;
-        assertCollected(reference);
+        awaitUnregistered(handler);
+    }
+
+    @Test
+    void lastDisposeReleasesSharedHandler() throws Exception {
+        CefMessageRouter first = CefMessageRouter.create();
+        CefMessageRouter second = CefMessageRouter.create();
+        CefMessageRouterHandler handler = new EmptyHandler();
+        assertTrue(first.addHandler(handler, true));
+        assertTrue(second.addHandler(handler, true));
+        first.dispose();
+        second.dispose();
+        awaitUnregistered(handler);
     }
 
     @Test
@@ -74,10 +90,15 @@ class MessageRouterHandlerLeakTest {
         assertTrue(router.addHandler(first, true));
         assertTrue(router.addHandler(second, true));
         router.dispose();
-        // The native object of a handler goes with its last registration.
+        awaitUnregistered(first);
+        awaitUnregistered(second);
+    }
+
+    // The native object of a handler goes with its last registration.
+    private static void awaitUnregistered(CefMessageRouterHandler handler) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-        while (isRegistered(first) || isRegistered(second)) {
-            assertTrue(System.nanoTime() < deadline, "A handler is still registered");
+        while (isRegistered(handler)) {
+            assertTrue(System.nanoTime() < deadline, "The handler is still registered");
             Thread.sleep(10);
         }
     }
@@ -86,30 +107,79 @@ class MessageRouterHandlerLeakTest {
         return handler.getNativeRef("CefMessageRouterHandler") != 0;
     }
 
-    // An application may call the router while it holds the monitor of a handler.
+    // An application may use the monitor of a handler for its own purposes. Waiting for it in
+    // dispose() could deadlock.
     @Test
-    void disposeDoesNotBlockOtherCalls() throws Exception {
+    void disposeDoesNotWaitForHandlerMonitor() throws Exception {
         CefMessageRouter router = CefMessageRouter.create();
         CefMessageRouterHandler handler = new EmptyHandler();
         assertTrue(router.addHandler(handler, true));
-        Thread disposer = new Thread(router::dispose);
-        CountDownLatch done = new CountDownLatch(1);
-        Thread caller = new Thread(() -> {
-            synchronized (handler) {
-                disposer.start();
-                // Wait until dispose() waits for the monitor or is done.
-                while (disposer.isAlive() && disposer.getState() != Thread.State.BLOCKED)
-                    Thread.yield();
-                router.removeHandler(handler);
-            }
-            done.countDown();
-        });
-        disposer.setDaemon(true);
-        caller.setDaemon(true);
-        caller.start();
-        assertTrue(done.await(60, TimeUnit.SECONDS), "Deadlock with dispose()");
-        disposer.join(TimeUnit.SECONDS.toMillis(60));
-        assertFalse(disposer.isAlive(), "dispose() did not return");
+        synchronized (handler) {
+            assertReturns(router::dispose);
+        }
+        awaitUnregistered(handler);
+    }
+
+    @Test
+    void clientDisposeDoesNotWaitForHandlerMonitor() throws Exception {
+        CefMessageRouter router = CefMessageRouter.create();
+        CefMessageRouterHandler handler = new EmptyHandler();
+        assertTrue(router.addHandler(handler, true));
+        CefClient client = CefApp.getInstance().createClient();
+        client.addMessageRouter(router);
+        synchronized (handler) {
+            assertReturns(client::dispose);
+            client.removeMessageRouter(router);
+        }
+        awaitUnregistered(handler);
+    }
+
+    @Test
+    void garbageCollectionDoesNotWaitForHandlerMonitor() throws Exception {
+        CefMessageRouterHandler handler = new EmptyHandler();
+        ReferenceQueue<CefMessageRouter> finalized = new ReferenceQueue<>();
+        PhantomReference<CefMessageRouter> reference = dropRouter(handler, finalized);
+        synchronized (handler) {
+            // Enqueued only after finalize() has returned.
+            assertEquals(reference, awaitReference(finalized), "finalize() did not return");
+        }
+        awaitUnregistered(handler);
+    }
+
+    // The only strong reference to the router ends with this method.
+    private static PhantomReference<CefMessageRouter> dropRouter(
+            CefMessageRouterHandler handler, ReferenceQueue<CefMessageRouter> queue) {
+        CefMessageRouter router = CefMessageRouter.create();
+        assertTrue(router.addHandler(handler, true));
+        return new PhantomReference<>(router, queue);
+    }
+
+    private static void assertReturns(Runnable call) throws Exception {
+        Thread thread = new Thread(call);
+        thread.setDaemon(true);
+        thread.start();
+        thread.join(TimeUnit.SECONDS.toMillis(60));
+        assertFalse(thread.isAlive(), "The call did not return");
+    }
+
+    @Test
+    void addHandlerDuringDisposeDoesNotLeak() throws Exception {
+        List<CefMessageRouterHandler> handlers = new ArrayList<>();
+        for (int i = 0; i < 1000; i++) {
+            CefMessageRouter router = CefMessageRouter.create();
+            CefMessageRouterHandler handler = new EmptyHandler();
+            handlers.add(handler);
+            CyclicBarrier start = new CyclicBarrier(2);
+            FutureTask<Boolean> addition = new FutureTask<>(() -> {
+                start.await();
+                return router.addHandler(handler, true);
+            });
+            new Thread(addition).start();
+            start.await();
+            router.dispose();
+            addition.get();
+        }
+        for (CefMessageRouterHandler handler : handlers) awaitUnregistered(handler);
     }
 
     // The only strong reference to the handler ends with this method.
@@ -124,13 +194,18 @@ class MessageRouterHandlerLeakTest {
 
     private void assertCollected(WeakReference<CefMessageRouterHandler> reference)
             throws Exception {
+        assertEquals(reference, awaitReference(collected_), "The handler is still referenced");
+    }
+
+    // Collects garbage until |queue| has a reference. Returns null after 60 seconds.
+    private static Object awaitReference(ReferenceQueue<?> queue) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-        Object cleared = null;
-        while (cleared == null && System.nanoTime() < deadline) {
+        Object reference = null;
+        while (reference == null && System.nanoTime() < deadline) {
             System.gc();
-            cleared = collected_.remove(100);
+            reference = queue.remove(100);
         }
-        assertEquals(reference, cleared, "The handler is still referenced");
+        return reference;
     }
 
     private static final class EmptyHandler extends CefMessageRouterHandlerAdapter {}
