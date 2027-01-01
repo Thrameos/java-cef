@@ -30,7 +30,8 @@ public final class CefCookie {
     }
 
     /**
-     * A cookie with unspecified same site value and medium priority.
+     * A cookie with unspecified same site value and medium priority. To copy a
+     * cookie with all its values use the other constructor.
      */
     public CefCookie(String name, String value, String domain, String path, boolean secure,
             boolean httponly, Date creation, Date lastAccess, boolean hasExpires, Date expires) {

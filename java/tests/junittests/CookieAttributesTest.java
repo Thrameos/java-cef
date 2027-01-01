@@ -109,15 +109,19 @@ class CookieAttributesTest {
 
     @Test
     void sameSiteIsKept() throws Exception {
-        String[] cookie = copy("strict", "; SameSite=Strict");
-        assertTrue(cookie[0].contains("sameSite=Strict"), cookie[0]);
-        assertEquals(cookie[0], cookie[1]);
+        for (String value : new String[] {"Strict", "Lax", "None"}) {
+            String[] cookie = copy("samesite" + value, "; SameSite=" + value);
+            assertTrue(cookie[0].contains("sameSite=" + value), cookie[0]);
+            assertEquals(cookie[0], cookie[1]);
+        }
     }
 
     @Test
     void priorityIsKept() throws Exception {
-        String[] cookie = copy("priority", "; Priority=High");
-        assertTrue(cookie[0].contains("priority=High"), cookie[0]);
-        assertEquals(cookie[0], cookie[1]);
+        for (String value : new String[] {"High", "Low"}) {
+            String[] cookie = copy("priority" + value, "; Priority=" + value);
+            assertTrue(cookie[0].contains("priority=" + value), cookie[0]);
+            assertEquals(cookie[0], cookie[1]);
+        }
     }
 }

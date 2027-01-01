@@ -51,7 +51,8 @@ CefCookie GetJNICookie(JNIEnv* env, jobject jcookie) {
     cookie.expires = expires;
   }
 
-  // An unset value keeps the default: unspecified same site, medium priority.
+  // CefCookie starts with CEF_COOKIE_SAME_SITE_UNSPECIFIED and
+  // CEF_COOKIE_PRIORITY_MEDIUM.
   jobject obj_same_site = nullptr;
   if (GetJNIFieldObject(env, cls, jcookie, "sameSite", &obj_same_site,
                         "Lorg/cef/network/CefCookie$SameSite;")) {
