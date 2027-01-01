@@ -18,12 +18,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-231", ref: "audit/231-windows-mouse-move", prod: "", config: Release, runs: 3, suite: "no", classes: "WindowedMouseMoveTest"}
-          - {name: "base-231", ref: "audit/231-windows-mouse-move", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "WindowedMouseMoveTest"}
+          - {name: "fix-102", ref: "audit/102-dropped-download-callback", prod: "", config: Release, runs: 3, suite: "no", classes: "DownloadHandlerTest"}
+          - {name: "base-102", ref: "audit/102-dropped-download-callback", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "DownloadHandlerTest"}
           - {name: "fix-207", ref: "audit/207-interrupted-download", prod: "", config: Release, runs: 3, suite: "no", classes: "InterruptedDownloadTest"}
-          - {name: "base-207", ref: "audit/207-interrupted-download", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "InterruptedDownloadTest"}
-          - {name: "fix-104", ref: "audit/104-init-failure-client", prod: "", config: Release, runs: 3, suite: "no", classes: "CefAppLifecycleTest"}
-          - {name: "base-104", ref: "audit/104-init-failure-client", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "CefAppLifecycleTest"}
+          - {name: "fix-170", ref: "audit/170-router-open-browsers", prod: "", config: Release, runs: 2, suite: "no", classes: "MessageRouterOpenBrowsersTest"}
+          - {name: "fix-183", ref: "audit/183-router-handler-leak", prod: "", config: Release, runs: 2, suite: "no", classes: "MessageRouterHandlerLeakTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
