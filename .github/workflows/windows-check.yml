@@ -18,7 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-221", ref: "audit/221-large-download-progress", prod: "", config: Release, runs: 2, suite: "no", classes: "LargeDownloadProgressTest"}
+          - {name: "fix-107", ref: "audit/107-zoom-wait-timeout", prod: "", config: Release, runs: 3, suite: "no", classes: "ZoomLevelTimeoutTest"}
+          - {name: "fix-107", ref: "audit/107-zoom-wait-timeout", prod: "", config: Debug, runs: 2, suite: "no", classes: "ZoomLevelTimeoutTest"}
+          - {name: "base-107", ref: "audit/107-zoom-wait-timeout", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "ZoomLevelTimeoutTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
