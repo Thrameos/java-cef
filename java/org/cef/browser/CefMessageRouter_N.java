@@ -70,7 +70,8 @@ class CefMessageRouter_N extends CefMessageRouter implements CefNative {
     @Override
     public boolean removeHandler(CefMessageRouterHandler handler) {
         try {
-            handlers_.remove(handler);
+            // The handler is removed later on the UI thread, which is too late for the result.
+            if (!handlers_.remove(handler)) return false;
             return N_RemoveHandler(N_CefHandle, handler);
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();

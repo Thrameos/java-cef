@@ -48,8 +48,11 @@ class RemoveHandlerResultTest {
         try {
             assertTrue(router.addHandler(handler, true));
             assertTrue(router.removeHandler(handler));
+            assertFalse(router.removeHandler(handler), "The handler was removed before");
+            assertTrue(router.addHandler(handler, true));
         } finally {
             router.dispose();
         }
+        assertFalse(router.removeHandler(handler), "The router was disposed");
     }
 }
