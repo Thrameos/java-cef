@@ -33,7 +33,6 @@ import java.awt.GraphicsConfiguration;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
-import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.dnd.DnDConstants;
 import java.awt.dnd.DragGestureEvent;
@@ -44,6 +43,8 @@ import java.awt.dnd.DragSourceDropEvent;
 import java.awt.dnd.DropTarget;
 import java.awt.event.FocusEvent;
 import java.awt.event.FocusListener;
+import java.awt.event.HierarchyBoundsAdapter;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
 import java.awt.event.MouseEvent;
@@ -244,7 +245,7 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
                     newHeight = (int) (height / scaleFactor_);
                 }
                 browser_rect_.setBounds(x, y, newWidth, newHeight);
-                screenPoint_ = canvas_.getLocationOnScreen();
+                updateScreenPoint();
                 wasResized(newWidth, newHeight);
             }
 
@@ -261,6 +262,14 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
             @Override
             public void display(GLAutoDrawable glautodrawable) {
                 renderer_.render(glautodrawable.getGL().getGL2());
+            }
+        });
+
+        // reshape() is not called if only the window moves.
+        canvas_.addHierarchyBoundsListener(new HierarchyBoundsAdapter() {
+            @Override
+            public void ancestorMoved(HierarchyEvent e) {
+                updateScreenPoint();
             }
         });
 
@@ -351,32 +360,15 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
         return browser_rect_;
     }
 
+    private void updateScreenPoint() {
+        if (canvas_.isShowing()) screenPoint_ = canvas_.getLocationOnScreen();
+    }
+
     @Override
     public Point getScreenPoint(CefBrowser browser, Point viewPoint) {
-        Point screenPoint = getViewOrigin();
+        Point screenPoint = new Point(screenPoint_);
         screenPoint.translate(viewPoint.x, viewPoint.y);
         return screenPoint;
-    }
-
-    // Returns where the canvas is on the screen now. This adds up the positions of the canvas
-    // and its parents, because getLocationOnScreen() locks the AWT tree. On macOS CEF does not
-    // call on the event dispatch thread, which can be holding that lock.
-    private Point getViewOrigin() {
-        Point origin = new Point();
-        for (Component c = canvas_; c != null; c = c.getParent()) {
-            origin.translate(c.getX(), c.getY());
-            if (c instanceof Window && !isEmbeddedFrame(c.getClass())) return origin;
-        }
-        // Not in a window, or only in one that is positioned relative to a window of another
-        // toolkit (SWT_AWT): the position at the last reshape() is the best that is known.
-        return new Point(screenPoint_);
-    }
-
-    private static boolean isEmbeddedFrame(Class<?> type) {
-        for (; type != null; type = type.getSuperclass()) {
-            if (type.getName().equals("sun.awt.EmbeddedFrame")) return true;
-        }
-        return false;
     }
 
     @Override
