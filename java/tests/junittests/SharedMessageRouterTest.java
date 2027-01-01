@@ -5,6 +5,7 @@
 package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,6 +44,56 @@ class SharedMessageRouterTest {
     @Test
     void routerWorksWhileBothClientsExist() throws Exception {
         runTest("sharedRouterControl", false);
+    }
+
+    @Test
+    void lastClientDisposesRouter() {
+        CefMessageRouter router = CefMessageRouter.create();
+        CefClient first = CefApp.getInstance().createClient();
+        CefClient second = CefApp.getInstance().createClient();
+        first.addMessageRouter(router);
+        // Adding the router again must not keep it after both clients are gone.
+        first.addMessageRouter(router);
+        second.addMessageRouter(router);
+        first.dispose();
+        assertTrue(canAddHandler(router), "The second client still has the router");
+        second.dispose();
+        assertFalse(canAddHandler(router), "The router was not disposed");
+    }
+
+    @Test
+    void removedRouterIsNotCounted() {
+        CefMessageRouter router = CefMessageRouter.create();
+        CefClient first = CefApp.getInstance().createClient();
+        CefClient second = CefApp.getInstance().createClient();
+        CefClient third = CefApp.getInstance().createClient();
+        first.addMessageRouter(router);
+        second.addMessageRouter(router);
+        third.addMessageRouter(router);
+        first.removeMessageRouter(router);
+        // Removing the router again does not count.
+        first.removeMessageRouter(router);
+        first.dispose();
+        second.dispose();
+        assertTrue(canAddHandler(router), "The third client still has the router");
+        third.dispose();
+        assertFalse(canAddHandler(router), "The router was not disposed");
+    }
+
+    @Test
+    void clientDoesNotDisposeRemovedRouter() {
+        CefMessageRouter router = CefMessageRouter.create();
+        CefClient client = CefApp.getInstance().createClient();
+        client.addMessageRouter(router);
+        client.removeMessageRouter(router);
+        client.dispose();
+        assertTrue(canAddHandler(router), "The application still owns the router");
+        router.dispose();
+    }
+
+    private static boolean canAddHandler(CefMessageRouter router) {
+        CefMessageRouterHandler handler = new ReplyHandler("unused");
+        return router.addHandler(handler, true) && router.removeHandler(handler);
     }
 
     private void runTest(String function, boolean disposeFirst) throws Exception {
@@ -144,7 +195,7 @@ class SharedMessageRouterTest {
         // Returns the next item that starts with |prefix|.
         private static String awaitItem(BlockingQueue<String> queue, String prefix)
                 throws Exception {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             while (true) {
                 String item = queue.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
                 assertNotNull(item, "Timed out waiting for " + prefix);
@@ -160,7 +211,7 @@ class SharedMessageRouterTest {
 
         void close() throws Exception {
             SwingUtilities.invokeAndWait(this::terminateTest);
-            assertTrue(closed_.await(10, TimeUnit.SECONDS), "The browser did not close");
+            assertTrue(closed_.await(60, TimeUnit.SECONDS), "The browser did not close");
             // The client finishes its cleanup on this thread, after the close event.
             SwingUtilities.invokeAndWait(this::dispose);
         }

@@ -9,7 +9,9 @@ import org.cef.browser.CefMessageRouter;
 import org.cef.callback.CefNative;
 
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Vector;
+import java.util.WeakHashMap;
 
 /**
  * Implement this interface to provide handler implementations.
@@ -18,6 +20,8 @@ public abstract class CefClientHandler implements CefNative {
     // Used internally to store a pointer to the CEF object.
     private HashMap<String, Long> N_CefHandle = new HashMap<String, Long>();
     private Vector<CefMessageRouter> msgRouters = new Vector<>();
+    // How many entries all clients have in |msgRouters| for each message router.
+    private static final Map<CefMessageRouter, Integer> msgRouterUses = new WeakHashMap<>();
 
     @Override
     public void setNativeRef(String identifer, long nativeRef) {
@@ -46,13 +50,21 @@ public abstract class CefClientHandler implements CefNative {
         try {
             // Call native DTOR if handler will be destroyed
             for (int i = 0; i < msgRouters.size(); i++) {
-                msgRouters.get(i).dispose();
+                // Another client may still use the router.
+                if (countRouterUses(msgRouters.get(i), -1) == 0) msgRouters.get(i).dispose();
             }
             msgRouters.clear();
 
             N_CefClientHandler_DTOR();
         } catch (UnsatisfiedLinkError err) {
             err.printStackTrace();
+        }
+    }
+
+    // Adds |change| to the number of entries for |router| and returns the result.
+    private static int countRouterUses(CefMessageRouter router, int change) {
+        synchronized (msgRouterUses) {
+            return msgRouterUses.merge(router, change, Integer::sum);
         }
     }
 
@@ -169,6 +181,7 @@ public abstract class CefClientHandler implements CefNative {
     protected synchronized void addMessageRouter(CefMessageRouter h) {
         try {
             msgRouters.add(h);
+            countRouterUses(h, 1);
             N_addMessageRouter(h);
         } catch (UnsatisfiedLinkError err) {
             err.printStackTrace();
@@ -265,7 +278,7 @@ public abstract class CefClientHandler implements CefNative {
 
     protected synchronized void removeMessageRouter(CefMessageRouter h) {
         try {
-            msgRouters.remove(h);
+            if (msgRouters.remove(h)) countRouterUses(h, -1);
             N_removeMessageRouter(h);
         } catch (UnsatisfiedLinkError err) {
             err.printStackTrace();
