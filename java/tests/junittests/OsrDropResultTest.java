@@ -6,6 +6,7 @@ package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
@@ -29,8 +30,10 @@ import java.awt.dnd.DropTargetEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionListener;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.SwingUtilities;
@@ -179,6 +182,11 @@ class OsrDropResultTest {
         void dragEnter(Point location, int action) throws Exception {
             SwingUtilities.invokeAndWait(
                     () -> target().dragEnter(new DragEvent(target(), location, action)));
+        }
+
+        void dragExit() throws Exception {
+            DropTargetEvent event = new DropTargetEvent(target().getDropTargetContext());
+            SwingUtilities.invokeAndWait(() -> target().dragExit(event));
         }
 
         void dragOver(Point location, int action) throws Exception {
@@ -377,6 +385,85 @@ class OsrDropResultTest {
                 frame -> assertEquals(MOVE, frame.dragAndDropAccepted(LEFT, MOVE)), true);
     }
 
+    // The page answers the first drag after the second one has started.
+    @Test
+    void answerForOldDragIsIgnored() throws Exception {
+        runTest(ACCEPT_MOVE, frame -> {
+            CefCallback callback = frame.blockPage();
+            try {
+                frame.dragEnter(LEFT, MOVE);
+                frame.dragOver(LEFT, MOVE);
+                frame.dragExit();
+                frame.dragEnter(RIGHT, MOVE);
+                frame.client_.updateDragCursor(
+                        frame.browser_, CefDragData.DragOperations.DRAG_OPERATION_MOVE);
+                assertEquals(REJECTED, frame.drop(RIGHT, MOVE));
+            } finally {
+                callback.Continue();
+            }
+        });
+    }
+
+    // CEF never answers a drag that the application cancels. The pause is needed because only
+    // the time shows that no answer will come.
+    @Test
+    void moveAfterCancelledDragIsReported() throws Exception {
+        runTest(ACCEPT_MOVE, frame -> {
+            AtomicBoolean cancel = new AtomicBoolean(true);
+            CountDownLatch cancelled = new CountDownLatch(1);
+            frame.client_.addDragHandler((browser, dragData, mask) -> {
+                cancelled.countDown();
+                return cancel.get();
+            });
+            frame.dragEnter(LEFT, MOVE);
+            for (int i = 0; i < 10; ++i) frame.dragOver(LEFT, MOVE);
+            frame.dragExit();
+            assertTrue(cancelled.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "drag is not seen");
+            cancel.set(false);
+            Thread.sleep(10500);
+            assertEquals(MOVE, frame.dragAndDropAccepted(LEFT, MOVE));
+        });
+    }
+
+    // The source deletes nothing after a copy or link, so it need not wait for the page.
+    @Test
+    void copyAndLinkBeforeAnswerAreReported() throws Exception {
+        runTest(ACCEPT_ANY, frame -> {
+            CefCallback callback = frame.blockPage();
+            try {
+                frame.dragEnter(LEFT, COPY);
+                assertEquals(COPY, frame.drop(LEFT, COPY));
+                frame.dragEnter(LEFT, LINK);
+                assertEquals(LINK, frame.drop(LEFT, LINK));
+            } finally {
+                callback.Continue();
+            }
+        });
+    }
+
+    @Test
+    void refusedCopyIsNotReported() throws Exception {
+        runTest(ACCEPT_ANY, frame -> {
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+            int result;
+            do {
+                result = frame.dragAndDrop(RIGHT, COPY);
+            } while (result != REJECTED && System.nanoTime() < end);
+            assertEquals(REJECTED, result);
+        });
+    }
+
+    // The page has accepted a move at another position than that of the drop.
+    @Test
+    void moveWithoutDragOverAtDropPositionIsNotReported() throws Exception {
+        runTest(ACCEPT_MOVE, frame -> {
+            frame.dragEnter(LEFT, MOVE);
+            frame.dragOver(LEFT, MOVE);
+            frame.awaitAnswer();
+            assertEquals(REJECTED, frame.drop(RIGHT, MOVE));
+        });
+    }
+
     // AWT repeats the last dragOver just before the drop. The page has already accepted it.
     @Test
     void dropAfterRepeatedDragOverIsReported() throws Exception {
@@ -417,9 +504,9 @@ class OsrDropResultTest {
         });
     }
 
-    // The page has accepted a move, but the user wants a copy now.
+    // The page has accepted a move, but the user wants a copy now. The source must keep its data.
     @Test
-    void dropBeforeAnswerForNewActionIsNotReported() throws Exception {
+    void copyBeforeAnswerForNewActionIsReported() throws Exception {
         runTest(ACCEPT_ANY, frame -> {
             frame.dragEnter(LEFT, MOVE);
             frame.dragOver(LEFT, MOVE);
@@ -427,7 +514,7 @@ class OsrDropResultTest {
             CefCallback callback = frame.blockPage();
             try {
                 frame.changeAction(LEFT, COPY);
-                assertEquals(REJECTED, frame.drop(LEFT, COPY));
+                assertEquals(COPY, frame.drop(LEFT, COPY));
             } finally {
                 callback.Continue();
             }
