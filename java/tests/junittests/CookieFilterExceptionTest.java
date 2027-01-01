@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @ExtendWith(TestSetupExtension.class)
 class CookieFilterExceptionTest {
     private interface Check {
-        boolean allow();
+        boolean allow(CefCookie cookie);
     }
 
     private static boolean fail() {
@@ -41,7 +41,6 @@ class CookieFilterExceptionTest {
     // whether the server receives this cookie for the second page.
     private static boolean load(String name, Check send, Check save) throws Exception {
         String[] received = {null};
-        AtomicInteger sendCalls = new AtomicInteger();
         AtomicInteger saveCalls = new AtomicInteger();
         HttpServer server =
                 HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
@@ -85,15 +84,14 @@ class CookieFilterExceptionTest {
                         @Override
                         public boolean canSendCookie(CefBrowser browser, CefFrame frame,
                                 CefRequest request, CefCookie cookie) {
-                            sendCalls.incrementAndGet();
-                            return send.allow();
+                            return send.allow(cookie);
                         }
 
                         @Override
                         public boolean canSaveCookie(CefBrowser browser, CefFrame frame,
                                 CefRequest request, CefResponse response, CefCookie cookie) {
                             saveCalls.incrementAndGet();
-                            return save.allow();
+                            return save.allow(cookie);
                         }
                     };
                 }
@@ -107,8 +105,6 @@ class CookieFilterExceptionTest {
         } finally {
             server.stop(0);
         }
-        System.out.println("canSendCookie calls: " + sendCalls
-                + ", canSaveCookie calls: " + saveCalls + ", Cookie header: " + received[0]);
         assertTrue(saveCalls.get() > 0, "canSaveCookie() was not called");
         assertNotNull(received[0], "The second page was not requested");
         return received[0].contains(name + "=1");
@@ -117,22 +113,24 @@ class CookieFilterExceptionTest {
     // Control: the filter allows everything.
     @Test
     void allowedCookieIsSent() throws Exception {
-        assertTrue(
-                load("allowed", () -> true, () -> true), "The server did not receive the cookie");
+        assertTrue(load("allowed", cookie -> true, cookie -> true),
+                "The server did not receive the cookie");
     }
 
     @Test
     void exceptionInCanSendCookieBlocksCookie() throws Exception {
         AtomicBoolean called = new AtomicBoolean();
-        assertFalse(load("send", () -> {
+        assertFalse(load("send", cookie -> {
+            if (!cookie.name.equals("send")) return true; // Of another test.
             called.set(true);
             return fail();
-        }, () -> true), "The server received the cookie");
+        }, cookie -> true), "The server received the cookie");
         assertTrue(called.get(), "canSendCookie() was not called");
     }
 
     @Test
     void exceptionInCanSaveCookieBlocksCookie() throws Exception {
-        assertFalse(load("save", () -> true, () -> fail()), "The server received the cookie");
+        assertFalse(
+                load("save", cookie -> true, cookie -> fail()), "The server received the cookie");
     }
 }
