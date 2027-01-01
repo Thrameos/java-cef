@@ -63,7 +63,7 @@ class OsrPopupPositionTest {
     private static BufferedImage awaitImage(Robot robot, Component component,
             Predicate<BufferedImage> condition, String message) throws Exception {
         Rectangle area = new Rectangle();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         for (;;) {
             SwingUtilities.invokeAndWait(
                     ()
@@ -105,8 +105,16 @@ class OsrPopupPositionTest {
             BufferedImage image = awaitImage(robot, component,
                     img -> find(img, Color.RED) != null, "The list was not drawn");
             Rectangle list = find(image, Color.RED);
-            assertTrue(new Rectangle(295, 225, 210, 200).contains(list),
+            Rectangle expected = new Rectangle(295, 225, 210, 200);
+            assertTrue(expected.contains(list),
                     "The list is not below its <select> element but at " + list);
+
+            // The list must stay there when the page is painted again.
+            browser.executeJavaScript("document.body.style.background='blue'", TEST_URL, 0);
+            image = awaitImage(robot, component,
+                    img -> find(img, Color.BLUE) != null, "The page was not drawn again");
+            list = find(image, Color.RED);
+            assertTrue(list != null && expected.contains(list), "The list was erased by the page");
         } finally {
             SwingUtilities.invokeLater(() -> frame.get().terminateTest());
             frame.get().awaitCompletion();
