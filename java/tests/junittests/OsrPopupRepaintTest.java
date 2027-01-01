@@ -28,6 +28,9 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -55,16 +58,22 @@ class OsrPopupRepaintTest {
     private static void runChild(String test) throws Exception {
         Path dir = Files.createTempDirectory("jcef");
         File output = dir.resolve("output.txt").toFile();
-        ProcessBuilder builder = new ProcessBuilder(
-                System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
-                "-Djava.library.path=" + System.getProperty("java.library.path"),
-                "-Djcef.test.root_cache_path=" + dir.resolve("cache"), "-jar",
-                location(Assertions.class), "-cp",
-                location(CefApp.class) + File.pathSeparator + location(Child.class)
-                        + File.pathSeparator + location(GlueGenVersion.class) + File.pathSeparator
-                        + location(GLProfile.class),
-                "--disable-banner", "--include-classname=.*", "--select-method",
-                Child.class.getName() + "#" + test);
+        List<String> command = new ArrayList<>();
+        command.add(
+                System.getProperty("java.home") + File.separator + "bin" + File.separator + "java");
+        // JOGL needs this package on Java 9 and later.
+        if (!System.getProperty("java.version").startsWith("1."))
+            command.add("--add-exports=java.desktop/sun.awt=ALL-UNNAMED");
+        command.addAll(
+                Arrays.asList("-Djava.library.path=" + System.getProperty("java.library.path"),
+                        "-Djcef.test.root_cache_path=" + dir.resolve("cache"), "-jar",
+                        location(Assertions.class), "-cp",
+                        location(CefApp.class) + File.pathSeparator + location(Child.class)
+                                + File.pathSeparator + location(GlueGenVersion.class)
+                                + File.pathSeparator + location(GLProfile.class),
+                        "--disable-banner", "--include-classname=.*", "--select-method",
+                        Child.class.getName() + "#" + test));
+        ProcessBuilder builder = new ProcessBuilder(command);
         builder.environment().put("force_gl_renderer", "Test renderer");
         // Use a file, not a pipe: CEF helper processes inherit the stream.
         Process child = builder.redirectErrorStream(true).redirectOutput(output).start();
@@ -171,19 +180,21 @@ class OsrPopupRepaintTest {
                 CefBrowser browser = frame.get().browser_;
                 Component component = browser.getUIComponent();
                 awaitImage(robot, component,
-                        image -> find(image, color) != null, "The page was not drawn");
+                        img -> find(img, color) != null, "The page was not drawn");
                 SwingUtilities.invokeAndWait(() -> {
                     browser.setFocus(true);
                     click(component, 400, 215);
                 });
-                awaitImage(robot, component,
-                        image -> find(image, Color.RED) != null, "The list was not drawn");
+                BufferedImage image = awaitImage(robot, component,
+                        img -> find(img, Color.RED) != null, "The list was not drawn");
+                Rectangle list = find(image, Color.RED);
                 browser.executeJavaScript("document.body.style.background='blue'", TEST_URL, 0);
                 awaitImage(robot, component,
-                        image -> find(image, Color.BLUE) != null, "The page was not drawn again");
+                        img -> find(img, Color.BLUE) != null, "The page was not drawn again");
+                // The whole list, not only a part of it.
                 awaitImage(robot, component,
-                        image
-                        -> find(image, Color.BLUE) != null && find(image, Color.RED) != null,
+                        img
+                        -> find(img, Color.BLUE) != null && list.equals(find(img, Color.RED)),
                         "The list was erased by the page");
             } finally {
                 SwingUtilities.invokeLater(() -> frame.get().terminateTest());
