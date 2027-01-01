@@ -52,7 +52,10 @@ Java_org_cef_callback_CefDownloadItem_1N_N_1IsCanceled(JNIEnv* env,
   CefRefPtr<CefDownloadItem> downloadItem = GetSelf(self);
   if (!downloadItem)
     return JNI_FALSE;
-  return downloadItem->IsCanceled() ? JNI_TRUE : JNI_FALSE;
+  // The Java method also covers a download that CEF reports as interrupted.
+  return (downloadItem->IsCanceled() || downloadItem->IsInterrupted())
+             ? JNI_TRUE
+             : JNI_FALSE;
 }
 
 JNIEXPORT jlong JNICALL
