@@ -6,7 +6,6 @@ package tests.junittests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.cef.callback.CefAuthCallback;
 import org.cef.callback.CefNativeAdapter;
@@ -26,7 +25,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-// CefURLRequest must not report a wrong total size for a large download.
+// CefURLRequest must report the right progress for a large download.
 @ExtendWith(TestSetupExtension.class)
 class LargeDownloadProgressTest {
     private static class Client extends CefNativeAdapter implements CefURLRequestClient {
@@ -101,13 +100,18 @@ class LargeDownloadProgressTest {
         assertEquals(2000000000, progress[1]);
     }
 
-    // The parameter is an int, so the exact size can't be reported here. It may
-    // be limited or unknown (-1), but not wrapped around.
+    // The parameters are ints, so both values are divided by the same number.
     @Test
     void totalAbove2GB() throws Exception {
         int[] progress = firstProgress(3000000000L);
-        assertEquals(10, progress[0]);
-        assertTrue(progress[1] == -1 || progress[1] > 2000000000,
-                "The total for 3000000000 bytes is " + progress[1]);
+        assertEquals(5, progress[0]);
+        assertEquals(1500000000, progress[1]);
+    }
+
+    @Test
+    void totalAbove4GB() throws Exception {
+        int[] progress = firstProgress(6000000000L);
+        assertEquals(2, progress[0]);
+        assertEquals(1500000000, progress[1]);
     }
 }

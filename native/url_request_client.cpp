@@ -14,11 +14,16 @@ namespace {
 
 const char kCefClassName[] = "CefURLRequestClient";
 
-// The Java progress methods take an int. Limit larger sizes so that they do not
-// wrap around.
-jint ToJNIProgress(int64_t value) {
-  return static_cast<jint>(
-      std::min<int64_t>(value, std::numeric_limits<jint>::max()));
+// The Java progress methods take an int. Divide larger sizes down, so that they
+// do not wrap around and |current| keeps its share of |total|. |total| is -1 if
+// it is not known. |current| can only be limited then.
+void ScaleProgress(int64_t& current, int64_t& total) {
+  constexpr int64_t kMax = std::numeric_limits<jint>::max();
+  while (total > kMax) {
+    current /= 2;
+    total /= 2;
+  }
+  current = std::min(current, kMax);
 }
 
 }  // namespace
@@ -68,10 +73,10 @@ void URLRequestClient::OnUploadProgress(CefRefPtr<CefURLRequest> request,
   if (!env)
     return;
 
+  ScaleProgress(current, total);
   JNI_CALL_VOID_METHOD(env, client_handle_, "onUploadProgress",
                        "(Lorg/cef/network/CefURLRequest;II)V",
-                       request_handle_.get(), ToJNIProgress(current),
-                       ToJNIProgress(total));
+                       request_handle_.get(), (jint)current, (jint)total);
 }
 
 void URLRequestClient::OnDownloadProgress(CefRefPtr<CefURLRequest> request,
@@ -81,10 +86,10 @@ void URLRequestClient::OnDownloadProgress(CefRefPtr<CefURLRequest> request,
   if (!env)
     return;
 
+  ScaleProgress(current, total);
   JNI_CALL_VOID_METHOD(env, client_handle_, "onDownloadProgress",
                        "(Lorg/cef/network/CefURLRequest;II)V",
-                       request_handle_.get(), ToJNIProgress(current),
-                       ToJNIProgress(total));
+                       request_handle_.get(), (jint)current, (jint)total);
 }
 
 void URLRequestClient::OnDownloadData(CefRefPtr<CefURLRequest> request,

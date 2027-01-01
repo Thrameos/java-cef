@@ -23,18 +23,18 @@ public interface CefURLRequestClient extends CefNative {
      * Notifies the client of upload progress. |current| denotes the number of
      * bytes sent so far and |total| is the total size of uploading data (or -1 if
      * chunked upload is enabled). This method will only be called if the
-     * UR_FLAG_REPORT_UPLOAD_PROGRESS flag is set on the request. Sizes above
-     * Integer.MAX_VALUE are reported as Integer.MAX_VALUE. onRequestComplete()
-     * tells when the request is complete.
+     * UR_FLAG_REPORT_UPLOAD_PROGRESS flag is set on the request. If |total| is
+     * above Integer.MAX_VALUE, both values are divided by the same number, so that
+     * they show the progress but not the number of bytes.
      */
     void onUploadProgress(CefURLRequest request, int current, int total);
 
     /**
      * Notifies the client of download progress. |current| denotes the number of
      * bytes received up to the call and |total| is the expected total size of the
-     * response (or -1 if not determined). Sizes above Integer.MAX_VALUE are
-     * reported as Integer.MAX_VALUE. onRequestComplete() tells when the request
-     * is complete.
+     * response (or -1 if not determined). If |total| is above Integer.MAX_VALUE,
+     * both values are divided by the same number, so that they show the progress
+     * but not the number of bytes.
      */
     void onDownloadProgress(CefURLRequest request, int current, int total);
 
