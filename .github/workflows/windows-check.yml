@@ -18,12 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-170", ref: "audit/170-router-open-browsers", prod: "", config: Release, runs: 3, suite: "no", classes: "MessageRouterOpenBrowsersTest"}
-          - {name: "fix-170", ref: "audit/170-router-open-browsers", prod: "", config: Debug, runs: 2, suite: "no", classes: "MessageRouterOpenBrowsersTest"}
-          - {name: "base-170", ref: "audit/170-router-open-browsers", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "MessageRouterOpenBrowsersTest"}
-          - {name: "fix-172-183-178", ref: "audit/178-remove-handler-result", prod: "", config: Release, runs: 3, suite: "yes", classes: "SharedMessageRouterTest MessageRouterHandlerLeakTest RemoveHandlerResultTest CefMessageRouterTest"}
-          - {name: "fix-172-183-178", ref: "audit/178-remove-handler-result", prod: "", config: Debug, runs: 2, suite: "no", classes: "SharedMessageRouterTest MessageRouterHandlerLeakTest RemoveHandlerResultTest CefMessageRouterTest"}
-          - {name: "base-172-183-178", ref: "audit/178-remove-handler-result", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "SharedMessageRouterTest MessageRouterHandlerLeakTest RemoveHandlerResultTest CefMessageRouterTest"}
+          - {name: "fix-231", ref: "audit/231-windows-mouse-move", prod: "", config: Release, runs: 3, suite: "no", classes: "WindowedMouseMoveTest"}
+          - {name: "base-231", ref: "audit/231-windows-mouse-move", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "WindowedMouseMoveTest"}
+          - {name: "fix-207", ref: "audit/207-interrupted-download", prod: "", config: Release, runs: 3, suite: "no", classes: "InterruptedDownloadTest"}
+          - {name: "base-207", ref: "audit/207-interrupted-download", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "InterruptedDownloadTest"}
+          - {name: "fix-104", ref: "audit/104-init-failure-client", prod: "", config: Release, runs: 3, suite: "no", classes: "CefAppLifecycleTest"}
+          - {name: "base-104", ref: "audit/104-init-failure-client", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "CefAppLifecycleTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
