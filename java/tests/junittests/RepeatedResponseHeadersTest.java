@@ -4,7 +4,7 @@
 
 package tests.junittests;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.sun.net.httpserver.HttpServer;
 
@@ -19,16 +19,18 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.util.HashMap;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
-// CefResponse.getHeaderMap() must not lose the values of repeated headers.
+// CefResponse.getHeaderFields() must return all values of repeated headers.
 @ExtendWith(TestSetupExtension.class)
 class RepeatedResponseHeadersTest {
     // Loads a page that is served with |headers|, which are pairs of a name and
-    // a value. Returns the header map that onResourceResponse() gets.
-    private static Map<String, String> load(String... headers) throws Exception {
-        Map<String, String> received = new HashMap<>();
+    // a value. Returns the header fields that onResourceResponse() gets.
+    private static Map<String, List<String>> load(String... headers) throws Exception {
+        AtomicReference<Map<String, List<String>>> received = new AtomicReference<>();
         HttpServer server =
                 HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.createContext("/", exchange -> {
@@ -61,7 +63,7 @@ class RepeatedResponseHeadersTest {
                 @Override
                 public boolean onResourceResponse(CefBrowser browser, CefFrame frame,
                         CefRequest request, CefResponse response) {
-                    if (url.equals(request.getURL())) response.getHeaderMap(received);
+                    if (url.equals(request.getURL())) received.set(response.getHeaderFields());
                     return false;
                 }
 
@@ -74,24 +76,20 @@ class RepeatedResponseHeadersTest {
         } finally {
             server.stop(0);
         }
-        return received;
+        return received.get();
     }
 
-    // Finds the header |name| in any case and checks that it has all |values|.
-    private static void checkValues(Map<String, String> headers, String name, String... values) {
-        String found = null;
-        for (Map.Entry<String, String> entry : headers.entrySet())
-            if (entry.getKey().equalsIgnoreCase(name)) found = entry.getValue();
-        for (String value : values)
-            assertTrue(found != null && found.contains(value),
-                    value + " is missing in " + name + ": " + found);
+    // Checks that the header |name|, in any case, has exactly |values|.
+    private static void checkValues(
+            Map<String, List<String>> headers, String name, String... values) {
+        assertEquals(Arrays.asList(values), headers.get(name), name);
     }
 
     // Control: no header is repeated.
     @Test
     void singleHeaders() throws Exception {
-        Map<String, String> headers = load("X-Test", "one", "Set-Cookie", "first=1");
-        checkValues(headers, "X-Test", "one");
+        Map<String, List<String>> headers = load("X-Test", "one", "Set-Cookie", "first=1");
+        checkValues(headers, "x-test", "one");
         checkValues(headers, "Set-Cookie", "first=1");
     }
 
