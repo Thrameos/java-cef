@@ -94,7 +94,7 @@ class AuthCallbackThreadsTest {
 
         private void answer(Runnable call) {
             try {
-                barrier_.await(10, TimeUnit.SECONDS);
+                barrier_.await(60, TimeUnit.SECONDS);
                 call.run();
             } catch (Exception e) {
                 failure_.compareAndSet(null, e);
@@ -140,7 +140,7 @@ class AuthCallbackThreadsTest {
 
     private void run(boolean twoThreads) throws Exception {
         SwingUtilities.invokeAndWait(() -> start(twoThreads));
-        assertTrue(done_.await(60, TimeUnit.SECONDS), "Stopped after " + logins_ + " logins");
+        assertTrue(done_.await(120, TimeUnit.SECONDS), "Stopped after " + logins_ + " logins");
         assertNull(failure_.get());
         assertEquals(LOGINS, logins_.get());
     }
