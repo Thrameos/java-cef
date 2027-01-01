@@ -47,8 +47,15 @@ class MessageRouterHandlerLeakTest {
         CefMessageRouterHandler handler = new EmptyHandler();
         assertTrue(first.addHandler(handler, true));
         assertTrue(second.addHandler(handler, true));
+        // dispose() works later, in the order of the calls. Wait until the next one is done.
+        CefMessageRouter last = CefMessageRouter.create();
+        CefMessageRouterHandler marker = new EmptyHandler();
+        assertTrue(last.addHandler(marker, true));
         first.dispose();
-        assertTrue(second.removeHandler(handler), "The second router lost the handler");
+        last.dispose();
+        awaitUnregistered(marker);
+        assertTrue(isRegistered(handler), "The second router lost the handler");
+        assertTrue(second.removeHandler(handler));
         second.dispose();
         awaitUnregistered(handler);
     }
