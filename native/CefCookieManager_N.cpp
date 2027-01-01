@@ -51,6 +51,38 @@ CefCookie GetJNICookie(JNIEnv* env, jobject jcookie) {
     cookie.expires = expires;
   }
 
+  // An unset value keeps the default: unspecified same site, medium priority.
+  jobject obj_same_site = nullptr;
+  if (GetJNIFieldObject(env, cls, jcookie, "sameSite", &obj_same_site,
+                        "Lorg/cef/network/CefCookie$SameSite;")) {
+    ScopedJNIObjectLocal same_site(env, obj_same_site);
+    if (IsJNIEnumValue(env, same_site, "org/cef/network/CefCookie$SameSite",
+                       "CEF_COOKIE_SAME_SITE_NO_RESTRICTION")) {
+      cookie.same_site = CEF_COOKIE_SAME_SITE_NO_RESTRICTION;
+    } else if (IsJNIEnumValue(env, same_site,
+                              "org/cef/network/CefCookie$SameSite",
+                              "CEF_COOKIE_SAME_SITE_LAX_MODE")) {
+      cookie.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
+    } else if (IsJNIEnumValue(env, same_site,
+                              "org/cef/network/CefCookie$SameSite",
+                              "CEF_COOKIE_SAME_SITE_STRICT_MODE")) {
+      cookie.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
+    }
+  }
+  jobject obj_priority = nullptr;
+  if (GetJNIFieldObject(env, cls, jcookie, "priority", &obj_priority,
+                        "Lorg/cef/network/CefCookie$Priority;")) {
+    ScopedJNIObjectLocal priority(env, obj_priority);
+    if (IsJNIEnumValue(env, priority, "org/cef/network/CefCookie$Priority",
+                       "CEF_COOKIE_PRIORITY_LOW")) {
+      cookie.priority = CEF_COOKIE_PRIORITY_LOW;
+    } else if (IsJNIEnumValue(env, priority,
+                              "org/cef/network/CefCookie$Priority",
+                              "CEF_COOKIE_PRIORITY_HIGH")) {
+      cookie.priority = CEF_COOKIE_PRIORITY_HIGH;
+    }
+  }
+
   return cookie;
 }
 
