@@ -100,6 +100,17 @@ class LargeDownloadProgressTest {
         assertEquals(2000000000, progress[1]);
     }
 
+    // The largest size that is reported unchanged, and the next one.
+    @Test
+    void totalAtLimit() throws Exception {
+        int[] progress = firstProgress(2147483647L);
+        assertEquals(10, progress[0]);
+        assertEquals(2147483647, progress[1]);
+        progress = firstProgress(2147483648L);
+        assertEquals(5, progress[0]);
+        assertEquals(1073741824, progress[1]);
+    }
+
     // The parameters are ints, so both values are divided by the same number.
     @Test
     void totalAbove2GB() throws Exception {
