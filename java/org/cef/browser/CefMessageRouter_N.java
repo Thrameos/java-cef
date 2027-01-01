@@ -7,9 +7,16 @@ package org.cef.browser;
 import org.cef.callback.CefNative;
 import org.cef.handler.CefMessageRouterHandler;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+
 class CefMessageRouter_N extends CefMessageRouter implements CefNative {
     // Used internally to store a pointer to the CEF object.
     private long N_CefHandle = 0;
+    // The handlers to remove when the router is disposed.
+    private final Set<CefMessageRouterHandler> handlers_ =
+            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
     @Override
     public void setNativeRef(String identifer, long nativeRef) {
@@ -37,6 +44,11 @@ class CefMessageRouter_N extends CefMessageRouter implements CefNative {
     @Override
     public void dispose() {
         try {
+            // A registered handler is never garbage collected. Use a copy, because removing a
+            // handler waits for its monitor and must not block other calls meanwhile.
+            for (Object handler : handlers_.toArray()) {
+                removeHandler((CefMessageRouterHandler) handler);
+            }
             N_Dispose(N_CefHandle);
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();
@@ -46,7 +58,9 @@ class CefMessageRouter_N extends CefMessageRouter implements CefNative {
     @Override
     public boolean addHandler(CefMessageRouterHandler handler, boolean first) {
         try {
-            return N_AddHandler(N_CefHandle, handler, first);
+            if (!N_AddHandler(N_CefHandle, handler, first)) return false;
+            handlers_.add(handler);
+            return true;
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();
             return false;
@@ -56,6 +70,7 @@ class CefMessageRouter_N extends CefMessageRouter implements CefNative {
     @Override
     public boolean removeHandler(CefMessageRouterHandler handler) {
         try {
+            handlers_.remove(handler);
             return N_RemoveHandler(N_CefHandle, handler);
         } catch (UnsatisfiedLinkError ule) {
             ule.printStackTrace();
