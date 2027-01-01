@@ -18,9 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-134", ref: "audit/134-client-dispose-many", prod: "", config: Release, runs: 3, suite: "no", classes: "ClientDisposeTest"}
-          - {name: "fix-134", ref: "audit/134-client-dispose-many", prod: "", config: Debug, runs: 2, suite: "no", classes: "ClientDisposeTest"}
-          - {name: "base-134", ref: "audit/134-client-dispose-many", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "ClientDisposeTest"}
+          - {name: "fix-170", ref: "audit/170-router-open-browsers", prod: "", config: Release, runs: 3, suite: "no", classes: "MessageRouterOpenBrowsersTest"}
+          - {name: "fix-170", ref: "audit/170-router-open-browsers", prod: "", config: Debug, runs: 2, suite: "no", classes: "MessageRouterOpenBrowsersTest"}
+          - {name: "base-170", ref: "audit/170-router-open-browsers", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "MessageRouterOpenBrowsersTest"}
+          - {name: "fix-172-183-178", ref: "audit/178-remove-handler-result", prod: "", config: Release, runs: 3, suite: "yes", classes: "SharedMessageRouterTest MessageRouterHandlerLeakTest RemoveHandlerResultTest CefMessageRouterTest"}
+          - {name: "fix-172-183-178", ref: "audit/178-remove-handler-result", prod: "", config: Debug, runs: 2, suite: "no", classes: "SharedMessageRouterTest MessageRouterHandlerLeakTest RemoveHandlerResultTest CefMessageRouterTest"}
+          - {name: "base-172-183-178", ref: "audit/178-remove-handler-result", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "SharedMessageRouterTest MessageRouterHandlerLeakTest RemoveHandlerResultTest CefMessageRouterTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
