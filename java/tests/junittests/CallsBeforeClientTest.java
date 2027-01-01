@@ -13,6 +13,7 @@ import org.cef.CefApp;
 import org.cef.CefApp.CefAppState;
 import org.cef.CefClient;
 import org.cef.CefSettings;
+import org.cef.OS;
 import org.cef.browser.CefBrowser;
 import org.cef.browser.CefFrame;
 import org.cef.browser.CefMessageRouter;
@@ -163,7 +164,8 @@ class CallsBeforeClientTest {
             calls.put("createContext with handler",
                     () -> CefRequestContext.createContext(new CefRequestContextHandlerAdapter() {
                     }));
-            assertThrow("without CefApp", calls);
+            // Windows loads the native library later, in getInstance().
+            if (!OS.isWindows()) assertThrow("without CefApp", calls);
 
             CountDownLatch initialized = new CountDownLatch(1);
             Queue<Throwable> errors = new ConcurrentLinkedQueue<>();
