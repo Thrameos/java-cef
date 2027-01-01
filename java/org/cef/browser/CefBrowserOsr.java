@@ -479,7 +479,9 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
         return true;
     }
 
-    private static BufferedImage createCursorImage(CefCursorInfo info, int width, int height) {
+    // Draws the cursor at |size| in the top left corner of a transparent |canvas|.
+    private static BufferedImage createCursorImage(
+            CefCursorInfo info, Dimension size, Dimension canvas) {
         BufferedImage source =
                 new BufferedImage(info.width, info.height, BufferedImage.TYPE_INT_ARGB_PRE);
         int[] pixels = ((DataBufferInt) source.getRaster().getDataBuffer()).getData();
@@ -489,15 +491,26 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
             pixels[i] = ((bgra[offset + 3] & 255) << 24) | ((bgra[offset + 2] & 255) << 16)
                     | ((bgra[offset + 1] & 255) << 8) | (bgra[offset] & 255);
         }
-        if (width == info.width && height == info.height) return source;
-        BufferedImage scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
-        Graphics2D graphics = scaled.createGraphics();
+        if (canvas.width == info.width && canvas.height == info.height && size.equals(canvas)) {
+            return source;
+        }
+        BufferedImage image =
+                new BufferedImage(canvas.width, canvas.height, BufferedImage.TYPE_INT_ARGB_PRE);
+        Graphics2D graphics = image.createGraphics();
         try {
-            graphics.drawImage(source, 0, 0, width, height, null);
+            graphics.drawImage(source, 0, 0, size.width, size.height, null);
         } finally {
             graphics.dispose();
         }
-        return scaled;
+        return image;
+    }
+
+    // The size at which to draw a cursor of |width| x |height| into |canvas|. It is only made
+    // smaller if it does not fit, keeping its shape.
+    private static Dimension cursorSize(double width, double height, Dimension canvas) {
+        double factor = Math.min(1, Math.min(canvas.width / width, canvas.height / height));
+        return new Dimension(Math.max(1, (int) Math.round(width * factor)),
+                Math.max(1, (int) Math.round(height * factor)));
     }
 
     private static Point cursorHotspot(CefCursorInfo info, int width, int height) {
@@ -519,9 +532,13 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
                 int height = Math.max(1, Math.round(info.height / info.imageScaleFactor));
                 Dimension best = toolkit.getBestCursorSize(width, height);
                 if (best.width > 0 && best.height > 0) {
-                    cursor = toolkit.createCustomCursor(
-                            createCursorImage(info, best.width, best.height),
-                            cursorHotspot(info, best.width, best.height), "CEF custom cursor");
+                    // Windows wants an image of one size, which it shows pixel by pixel, so a
+                    // smaller cursor must not be stretched to it. Its pixels are those of the
+                    // screen; elsewhere AWT scales the cursor with the display.
+                    double scale = OS.isWindows() ? scaleFactor_ : 1;
+                    Dimension size = cursorSize(width * scale, height * scale, best);
+                    cursor = toolkit.createCustomCursor(createCursorImage(info, size, best),
+                            cursorHotspot(info, size.width, size.height), "CEF custom cursor");
                 }
             } catch (RuntimeException error) {
                 System.err.println("Cannot create CEF custom cursor: " + error);
