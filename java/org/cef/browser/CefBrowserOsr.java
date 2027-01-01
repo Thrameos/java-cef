@@ -359,8 +359,8 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
     }
 
     // Returns where the canvas is on the screen now. This adds up the positions of the canvas
-    // and its parents: CEF does not call on the event dispatch thread, and
-    // getLocationOnScreen() locks the AWT tree, which that thread can be holding.
+    // and its parents, because getLocationOnScreen() locks the AWT tree. On macOS CEF does not
+    // call on the event dispatch thread, which can be holding that lock.
     private Point getViewOrigin() {
         Point origin = new Point();
         for (Component c = canvas_; c != null; c = c.getParent()) {
