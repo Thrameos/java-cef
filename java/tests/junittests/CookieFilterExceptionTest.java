@@ -4,6 +4,8 @@
 
 package tests.junittests;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -21,10 +23,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-// An exception in a CefCookieAccessFilter must have the default result, which
-// is to allow the cookie.
+// An exception in a CefCookieAccessFilter must block the cookie.
 @ExtendWith(TestSetupExtension.class)
 class CookieFilterExceptionTest {
     private interface Check {
@@ -108,7 +110,8 @@ class CookieFilterExceptionTest {
         System.out.println("canSendCookie calls: " + sendCalls
                 + ", canSaveCookie calls: " + saveCalls + ", Cookie header: " + received[0]);
         assertTrue(saveCalls.get() > 0, "canSaveCookie() was not called");
-        return received[0] != null && received[0].contains(name + "=1");
+        assertNotNull(received[0], "The second page was not requested");
+        return received[0].contains(name + "=1");
     }
 
     // Control: the filter allows everything.
@@ -119,12 +122,17 @@ class CookieFilterExceptionTest {
     }
 
     @Test
-    void exceptionInCanSendCookieAllowsCookie() throws Exception {
-        assertTrue(load("send", () -> fail(), () -> true), "The server did not receive the cookie");
+    void exceptionInCanSendCookieBlocksCookie() throws Exception {
+        AtomicBoolean called = new AtomicBoolean();
+        assertFalse(load("send", () -> {
+            called.set(true);
+            return fail();
+        }, () -> true), "The server received the cookie");
+        assertTrue(called.get(), "canSendCookie() was not called");
     }
 
     @Test
-    void exceptionInCanSaveCookieAllowsCookie() throws Exception {
-        assertTrue(load("save", () -> true, () -> fail()), "The server did not receive the cookie");
+    void exceptionInCanSaveCookieBlocksCookie() throws Exception {
+        assertFalse(load("save", () -> true, () -> fail()), "The server received the cookie");
     }
 }
