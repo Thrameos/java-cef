@@ -320,6 +320,7 @@ public class CefApp extends CefAppHandlerAdapter {
      * One client instance is responsible for one to many browser
      * instances
      * @return a new client instance
+     * @throws IllegalStateException if CEF failed to initialize, or CefApp was disposed
      */
     public synchronized CefClient createClient() {
         switch (getState()) {
@@ -327,6 +328,8 @@ public class CefApp extends CefAppHandlerAdapter {
                 String libraryPath = getJcefLibPath();
                 setState(CefAppState.INITIALIZING);
                 initialize(libraryPath);
+                if (getState() == CefAppState.INITIALIZATION_FAILED)
+                    throw new IllegalStateException("CEF failed to initialize");
                 // FALL THRU
 
             case INITIALIZING:
@@ -525,6 +528,9 @@ public class CefApp extends CefAppHandlerAdapter {
             @Override
             public void run() {
                 if (shutdownStarted_ || getState() == CefAppState.TERMINATED) return;
+                // CEF asks for work during an initialization that can still fail, and
+                // there is then no CEF to do it.
+                if (getState() == CefAppState.INITIALIZATION_FAILED) return;
 
                 // The maximum number of milliseconds we're willing to wait between
                 // calls to DoMessageLoopWork().
