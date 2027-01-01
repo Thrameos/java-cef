@@ -194,7 +194,18 @@ class CefRenderer {
         initialize(gl2);
 
         if (use_draw_pixels_) {
-            gl2.glRasterPos2f(-1, 1);
+            if (!popup) {
+                // getPopupRectInWebView() needs the size to keep the list inside the view.
+                view_width_ = width;
+                view_height_ = height;
+            } else if (popup_rect_.width <= 0 || popup_rect_.height <= 0) {
+                return; // No list is shown, so there is no place to draw this frame.
+            }
+            gl2.glRasterPos2f(-1, 1); // The top left corner of the view.
+            if (popup) {
+                // Without a bitmap glBitmap() only moves the raster position, y pointing up.
+                gl2.glBitmap(0, 0, 0, 0, popup_rect_.x, -popup_rect_.y, null);
+            }
             gl2.glPixelZoom(1, -1);
             gl2.glDrawPixels(width, height, GL2.GL_BGRA, GL2.GL_UNSIGNED_BYTE, buffer);
             return;
