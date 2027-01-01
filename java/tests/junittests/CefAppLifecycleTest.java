@@ -11,17 +11,16 @@ import org.cef.CefApp;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 // CefApp is a per-process singleton, so each scenario runs in a child JVM
-// (CefAppLifecycleChild). This test JVM never initializes CEF.
+// (CefAppLifecycleChild).
 class CefAppLifecycleTest {
     private static final long TIMEOUT_SECONDS = 120;
 
@@ -47,16 +46,18 @@ class CefAppLifecycleTest {
         return pb;
     }
 
-    // Runs the child to completion and returns its stdout lines.
-    private static List<String> run(Process p) throws Exception {
-        List<String> lines = new ArrayList<>();
-        try (BufferedReader r = new BufferedReader(
-                     new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = r.readLine()) != null) lines.add(line);
+    // Runs the child to completion and returns its output. This goes to a file, as
+    // reading from a child that hangs would not end.
+    private static List<String> run(Path tmp, ProcessBuilder builder) throws Exception {
+        Path output = tmp.resolve("output.txt");
+        Process child = builder.redirectOutput(output.toFile()).start();
+        try {
+            assertTrue(child.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS), "child timed out");
+        } finally {
+            child.destroyForcibly();
         }
-        assertTrue(p.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS), "child timed out");
-        return lines;
+        return Arrays.asList(
+                new String(Files.readAllBytes(output), StandardCharsets.UTF_8).split("\\R"));
     }
 
     private static String find(List<String> lines, String prefix) {
@@ -67,7 +68,7 @@ class CefAppLifecycleTest {
 
     @Test
     void argsPassedAfterGetInstanceAreApplied(@TempDir Path tmp) throws Exception {
-        List<String> out = run(child(tmp, "late-args", tmp.resolve("cache").toString()).start());
+        List<String> out = run(tmp, child(tmp, "late-args", tmp.resolve("cache").toString()));
         assertEquals("[late-switch]", find(out, "RESULT "));
     }
 
@@ -76,11 +77,11 @@ class CefAppLifecycleTest {
         Path cache = tmp.resolve("cache");
         Path home = tmp.resolve("home");
         home.toFile().mkdirs();
-        List<String> out = run(child(home, "late-settings", cache.toString()).start());
+        List<String> out = run(tmp, child(home, "late-settings", cache.toString()));
         assertEquals("INITIALIZED", find(out, "RESULT "));
         String[] entries = cache.toFile().list();
         assertTrue(entries != null && entries.length > 0,
                 "root_cache_path from getInstance(settings) was not used; home has "
-                        + java.util.Arrays.toString(home.resolve("config").toFile().list()));
+                        + Arrays.toString(home.resolve("config").toFile().list()));
     }
 }

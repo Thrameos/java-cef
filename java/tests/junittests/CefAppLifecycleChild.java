@@ -6,13 +6,10 @@ package tests.junittests;
 
 import org.cef.CefApp;
 import org.cef.CefApp.CefAppState;
-import org.cef.CefClient;
 import org.cef.CefSettings;
 import org.cef.callback.CefCommandLine;
 import org.cef.handler.CefAppHandlerAdapter;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,13 +34,6 @@ public class CefAppLifecycleChild {
             @Override
             public void stateHasChanged(CefAppState state) {
                 if (state == CefAppState.TERMINATED) terminated_.countDown();
-            }
-
-            @Override
-            public boolean onAlreadyRunningAppRelaunch(
-                    CefCommandLine command_line, String current_directory) {
-                // Handled: don't let Chrome open a default window.
-                return true;
             }
         });
 
@@ -75,35 +65,12 @@ public class CefAppLifecycleChild {
                 // settings while still in the NEW state.
                 CefApp.getInstance();
                 CefApp app = CefApp.getInstance(settings);
-                System.out.println("STATE " + CefApp.getState());
+                // CefApp keeps a copy.
+                settings.root_cache_path = cachePath + "-changed";
                 app.createClient().dispose();
                 System.out.println("RESULT " + CefApp.getState());
                 shutdown(app);
                 break;
-            }
-            case "hold": {
-                CefApp app = CefApp.getInstance(settings);
-                CefClient client = app.createClient();
-                System.out.println("READY " + CefApp.getState());
-                System.out.flush();
-                // Hold the root_cache_path singleton until stdin closes.
-                new BufferedReader(new InputStreamReader(System.in)).readLine();
-                client.dispose();
-                shutdown(app);
-                break;
-            }
-            case "init-fail": {
-                CefApp app = CefApp.getInstance(settings);
-                String result;
-                try {
-                    CefClient client = app.createClient();
-                    result = "client=" + (client != null);
-                } catch (IllegalStateException e) {
-                    result = "threw";
-                }
-                System.out.println("RESULT " + result + " state=" + CefApp.getState());
-                System.out.flush();
-                System.exit(0);
             }
         }
         System.exit(0);
