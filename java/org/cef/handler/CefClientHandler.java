@@ -17,11 +17,14 @@ import java.util.WeakHashMap;
  * Implement this interface to provide handler implementations.
  */
 public abstract class CefClientHandler implements CefNative {
+    // How many entries all clients have in |msgRouters| for each message router.
+    private static final Map<CefMessageRouter, Integer> msgRouterUses = new WeakHashMap<>();
+
     // Used internally to store a pointer to the CEF object.
     private HashMap<String, Long> N_CefHandle = new HashMap<String, Long>();
     private Vector<CefMessageRouter> msgRouters = new Vector<>();
-    // How many entries all clients have in |msgRouters| for each message router.
-    private static final Map<CefMessageRouter, Integer> msgRouterUses = new WeakHashMap<>();
+    // Set with |msgRouters| locked. The client then can't use a message router any more.
+    private boolean msgRoutersReleased = false;
 
     @Override
     public void setNativeRef(String identifer, long nativeRef) {
@@ -49,11 +52,16 @@ public abstract class CefClientHandler implements CefNative {
     protected void dispose() {
         try {
             // Call native DTOR if handler will be destroyed
-            for (int i = 0; i < msgRouters.size(); i++) {
-                // Another client may still use the router.
-                if (countRouterUses(msgRouters.get(i), -1) == 0) msgRouters.get(i).dispose();
+            CefMessageRouter[] routers;
+            synchronized (msgRouters) {
+                routers = msgRouters.toArray(new CefMessageRouter[0]);
+                msgRouters.clear();
+                msgRoutersReleased = true;
             }
-            msgRouters.clear();
+            for (CefMessageRouter router : routers) {
+                // Another client may still use the router.
+                if (addRouterUse(router, -1) == 0) router.dispose();
+            }
 
             N_CefClientHandler_DTOR();
         } catch (UnsatisfiedLinkError err) {
@@ -61,8 +69,7 @@ public abstract class CefClientHandler implements CefNative {
         }
     }
 
-    // Adds |change| to the number of entries for |router| and returns the result.
-    private static int countRouterUses(CefMessageRouter router, int change) {
+    private static int addRouterUse(CefMessageRouter router, int change) {
         synchronized (msgRouterUses) {
             return msgRouterUses.merge(router, change, Integer::sum);
         }
@@ -180,8 +187,13 @@ public abstract class CefClientHandler implements CefNative {
 
     protected synchronized void addMessageRouter(CefMessageRouter h) {
         try {
-            msgRouters.add(h);
-            countRouterUses(h, 1);
+            synchronized (msgRouters) {
+                // Native code ignores the router too if the client is disposed.
+                if (!msgRoutersReleased) {
+                    msgRouters.add(h);
+                    addRouterUse(h, 1);
+                }
+            }
             N_addMessageRouter(h);
         } catch (UnsatisfiedLinkError err) {
             err.printStackTrace();
@@ -278,7 +290,7 @@ public abstract class CefClientHandler implements CefNative {
 
     protected synchronized void removeMessageRouter(CefMessageRouter h) {
         try {
-            if (msgRouters.remove(h)) countRouterUses(h, -1);
+            if (msgRouters.remove(h)) addRouterUse(h, -1);
             N_removeMessageRouter(h);
         } catch (UnsatisfiedLinkError err) {
             err.printStackTrace();

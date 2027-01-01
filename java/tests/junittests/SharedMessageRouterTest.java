@@ -91,6 +91,19 @@ class SharedMessageRouterTest {
         router.dispose();
     }
 
+    @Test
+    void disposedClientDoesNotKeepRouter() {
+        CefMessageRouter router = CefMessageRouter.create();
+        CefClient disposed = CefApp.getInstance().createClient();
+        CefClient client = CefApp.getInstance().createClient();
+        disposed.dispose();
+        disposed.addMessageRouter(router);
+        client.addMessageRouter(router);
+        client.dispose();
+        assertFalse(canAddHandler(router), "The router was not disposed");
+        disposed.removeMessageRouter(router);
+    }
+
     private static boolean canAddHandler(CefMessageRouter router) {
         CefMessageRouterHandler handler = new ReplyHandler("unused");
         return router.addHandler(handler, true) && router.removeHandler(handler);
