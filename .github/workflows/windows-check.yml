@@ -18,8 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-177", ref: "audit/177-cancel-pending-selection", prod: "", config: Release, runs: 2, suite: "no", classes: "BrowserFocusTest CancelPendingSelectionTest CefAppDisposeWhileClosingTest"}
-          - {name: "fix-182", ref: "audit/182-router-config-reuse", prod: "", config: Release, runs: 2, suite: "no", classes: "BrowserFocusTest CefAppDisposeWhileClosingTest CefMessageRouterTest MessageRouterConfigReuseTest"}
+          - {name: "fix-221", ref: "audit/221-large-download-progress", prod: "", config: Release, runs: 2, suite: "no", classes: "LargeDownloadProgressTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
