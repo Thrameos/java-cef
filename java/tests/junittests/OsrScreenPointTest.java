@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.awt.Point;
+import java.awt.Robot;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
@@ -85,6 +86,20 @@ class OsrScreenPointTest {
                 frame.get().setLocation(frame.get().getX() + 120, frame.get().getY() + 90);
             });
             frame.get().awaitScreenPoint(old, "screen position after moving the window");
+
+            // Wait after each step, so that the window system has finished it.
+            Robot robot = new Robot();
+            SwingUtilities.invokeAndWait(() -> {
+                old.setLocation(frame.get().browser_.getUIComponent().getLocationOnScreen());
+                frame.get().setVisible(false);
+            });
+            robot.waitForIdle();
+            SwingUtilities.invokeAndWait(()
+                                                 -> frame.get().setLocation(frame.get().getX() - 60,
+                                                         frame.get().getY() - 40));
+            robot.waitForIdle();
+            SwingUtilities.invokeAndWait(() -> frame.get().setVisible(true));
+            frame.get().awaitScreenPoint(old, "screen position after moving the hidden window");
         } finally {
             SwingUtilities.invokeLater(() -> frame.get().terminateTest());
             frame.get().awaitCompletion();

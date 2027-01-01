@@ -265,7 +265,8 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
             }
         });
 
-        // reshape() is not called if only the window moves.
+        // reshape() is not called if only the window moves, or is shown after it has moved.
+        canvas_.addHierarchyListener(e -> updateScreenPoint());
         canvas_.addHierarchyBoundsListener(new HierarchyBoundsAdapter() {
             @Override
             public void ancestorMoved(HierarchyEvent e) {
