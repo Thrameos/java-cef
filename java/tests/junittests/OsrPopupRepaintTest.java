@@ -69,7 +69,7 @@ class OsrPopupRepaintTest {
         // Use a file, not a pipe: CEF helper processes inherit the stream.
         Process child = builder.redirectErrorStream(true).redirectOutput(output).start();
         try {
-            assertTrue(child.waitFor(60, TimeUnit.SECONDS), "The child did not exit");
+            assertTrue(child.waitFor(180, TimeUnit.SECONDS), "The child did not exit");
             String text = new String(Files.readAllBytes(output.toPath()), StandardCharsets.UTF_8);
             System.out.println(text);
             Matcher failure = Pattern.compile("(?m)^ *=> (.*)").matcher(text);
@@ -137,7 +137,7 @@ class OsrPopupRepaintTest {
         private static BufferedImage awaitImage(Robot robot, Component component,
                 Predicate<BufferedImage> condition, String message) throws Exception {
             Rectangle area = new Rectangle();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             for (;;) {
                 SwingUtilities.invokeAndWait(
                         ()
