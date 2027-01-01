@@ -33,6 +33,7 @@ import java.awt.GraphicsConfiguration;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.dnd.DnDConstants;
 import java.awt.dnd.DragGestureEvent;
@@ -352,9 +353,30 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
 
     @Override
     public Point getScreenPoint(CefBrowser browser, Point viewPoint) {
-        Point screenPoint = new Point(screenPoint_);
+        Point screenPoint = getViewOrigin();
         screenPoint.translate(viewPoint.x, viewPoint.y);
         return screenPoint;
+    }
+
+    // Returns where the canvas is on the screen now. This adds up the positions of the canvas
+    // and its parents: CEF does not call on the event dispatch thread, and
+    // getLocationOnScreen() locks the AWT tree, which that thread can be holding.
+    private Point getViewOrigin() {
+        Point origin = new Point();
+        for (Component c = canvas_; c != null; c = c.getParent()) {
+            origin.translate(c.getX(), c.getY());
+            if (c instanceof Window && !isEmbeddedFrame(c.getClass())) return origin;
+        }
+        // Not in a window, or only in one that is positioned relative to a window of another
+        // toolkit (SWT_AWT): the position at the last reshape() is the best that is known.
+        return new Point(screenPoint_);
+    }
+
+    private static boolean isEmbeddedFrame(Class<?> type) {
+        for (; type != null; type = type.getSuperclass()) {
+            if (type.getName().equals("sun.awt.EmbeddedFrame")) return true;
+        }
+        return false;
     }
 
     @Override
