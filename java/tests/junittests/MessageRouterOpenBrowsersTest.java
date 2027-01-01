@@ -53,8 +53,9 @@ class MessageRouterOpenBrowsersTest {
             browsers.openFirst();
             if (two) browsers.openSecond();
             browsers.client().addMessageRouter(router);
-            assertEquals(two ? "function function" : "function",
-                    browsers.typesAfterReload("window." + function));
+            String added = two ? "function function" : "function";
+            assertEquals(added, browsers.typesAfterReload("window." + function));
+            assertEquals(added, browsers.typesInNewFrame(function));
 
             browsers.client().removeMessageRouter(router);
             assertEquals(
