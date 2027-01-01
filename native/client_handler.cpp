@@ -59,10 +59,8 @@ void SendMessageRouterConfig(CefRefPtr<CefBrowser> browser,
                              const char* message_name,
                              const CefMessageRouterConfig& config) {
   CefRefPtr<CefFrame> frame = browser->GetMainFrame();
-  if (!frame) {
-    // The browser closed in the meantime, so it has no page to update.
-    return;
-  }
+  if (!frame)
+    return;  // The browser is closed.
 
   // Sending invalidates the message, so every browser needs its own.
   CefRefPtr<CefProcessMessage> message =
