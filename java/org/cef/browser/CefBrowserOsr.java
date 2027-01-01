@@ -659,8 +659,10 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
                         // texture ID
                         gl.glEnable(GL.GL_TEXTURE_2D);
                         gl.glBindTexture(GL.GL_TEXTURE_2D, textureId);
-                        gl.glGetTexImage(
-                                GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, buffer);
+                        // Reading does not apply the swizzle of the renderer, so ask for the
+                        // channels in the other order.
+                        int format = renderer_.isRedBlueSwapped() ? GL.GL_BGRA : GL.GL_RGBA;
+                        gl.glGetTexImage(GL.GL_TEXTURE_2D, 0, format, GL.GL_UNSIGNED_BYTE, buffer);
                         gl.glDisable(GL.GL_TEXTURE_2D);
                     }
                 } finally {
@@ -669,8 +671,8 @@ class CefBrowserOsr extends CefBrowser_N implements CefRenderHandler {
 
                 for (int y = 0; y < height; y++) {
                     for (int x = 0; x < width; x++) {
-                        // The OpenGL functions only support RGBA, while Java BufferedImage uses
-                        // ARGB. We must convert.
+                        // The buffer holds RGBA, while Java BufferedImage uses ARGB. We must
+                        // convert.
                         int r = (buffer.get() & 0xff);
                         int g = (buffer.get() & 0xff);
                         int b = (buffer.get() & 0xff);

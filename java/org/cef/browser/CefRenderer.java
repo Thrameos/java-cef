@@ -46,6 +46,11 @@ class CefRenderer {
         return texture_id_[0];
     }
 
+    // True if the texture holds red and blue swapped, which a swizzle corrects for drawing only.
+    protected boolean isRedBlueSwapped() {
+        return swap_red_blue_;
+    }
+
     @SuppressWarnings("static-access")
     protected void initialize(GL2 gl2) {
         if (initialized_context_ == gl2) return;
