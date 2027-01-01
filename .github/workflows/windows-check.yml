@@ -18,9 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "fix-142", ref: "audit/142-osr-drop-result", prod: "", config: Release, runs: 3, suite: "no", classes: "OsrDropResultTest"}
-          - {name: "fix-142", ref: "audit/142-osr-drop-result", prod: "", config: Debug, runs: 2, suite: "no", classes: "OsrDropResultTest"}
-          - {name: "base-142", ref: "audit/142-osr-drop-result", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "OsrDropResultTest"}
+          - {name: "fix-242", ref: "audit/242-auth-callback-two-threads", prod: "", config: Release, runs: 3, suite: "no", classes: "AuthCallbackThreadsTest CallbackThreadsTest"}
+          - {name: "fix-242", ref: "audit/242-auth-callback-two-threads", prod: "", config: Debug, runs: 2, suite: "no", classes: "AuthCallbackThreadsTest CallbackThreadsTest"}
+          - {name: "base-242", ref: "audit/242-auth-callback-two-threads", prod: "5500fb1e195cf56c46373cc128773afd3bb01451", config: Release, runs: 1, suite: "no", classes: "AuthCallbackThreadsTest CallbackThreadsTest"}
     env:
       CONFIG: ${{ matrix.config }}
       LIB: jcef_build\native\${{ matrix.config }}
