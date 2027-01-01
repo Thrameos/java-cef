@@ -334,6 +334,8 @@ class CallbackThreadsTest {
     // Sends some data and then waits until the download is canceled.
     private static class UnfinishedDownload extends CefResourceHandlerAdapter {
         private boolean sent_ = false;
+        // A lost callback is canceled when it is finalized, which ends the download.
+        private CefCallback pending_ = null;
 
         @Override
         public boolean processRequest(CefRequest request, CefCallback callback) {
@@ -354,6 +356,7 @@ class CallbackThreadsTest {
         @Override
         public boolean readResponse(
                 byte[] dataOut, int bytesToRead, IntRef bytesRead, CefCallback callback) {
+            pending_ = callback;
             bytesRead.set(sent_ ? 0 : 10);
             sent_ = true;
             return true;
