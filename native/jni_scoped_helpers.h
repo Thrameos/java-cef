@@ -879,7 +879,7 @@ class ScopedJNIStringRef : public ScopedJNIBase<jobject> {
 };
 
 // Helper macros to call a method on the java side.
-// |storeIn| keeps its value if the method throws.
+// |storeIn| becomes 0, false or null if the method throws.
 #define JNI_CALL_METHOD(env, obj, method, sig, type, storeIn, ...)             \
   {                                                                            \
     if (env && obj) {                                                          \
@@ -887,8 +887,9 @@ class ScopedJNIStringRef : public ScopedJNIBase<jobject> {
       jmethodID _methodId = env->GetMethodID(_cls, method, sig);               \
       if (_methodId != nullptr) {                                              \
         auto _result = env->Call##type##Method(obj, _methodId, ##__VA_ARGS__); \
-        if (!env->ExceptionCheck())                                            \
-          storeIn = _result;                                                   \
+        if (env->ExceptionCheck())                                             \
+          _result = {};                                                        \
+        storeIn = _result;                                                     \
       }                                                                        \
       if (env->ExceptionOccurred()) {                                          \
         env->ExceptionDescribe();                                              \
@@ -930,6 +931,8 @@ class ScopedJNIStringRef : public ScopedJNIBase<jobject> {
       jmethodID _methodId = env->GetMethodID(_cls, method, sig);     \
       if (_methodId != nullptr) {                                    \
         out = env->CallBooleanMethod(obj, _methodId, ##__VA_ARGS__); \
+        if (env->ExceptionCheck())                                   \
+          out = JNI_FALSE;                                           \
       }                                                              \
       if (env->ExceptionOccurred()) {                                \
         env->ExceptionDescribe();                                    \
