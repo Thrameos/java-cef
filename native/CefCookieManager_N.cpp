@@ -22,6 +22,29 @@ CefRefPtr<CefCookieManager> GetSelf(jlong self) {
   return reinterpret_cast<CefCookieManager*>(self);
 }
 
+cef_cookie_same_site_t GetJNICookieSameSite(JNIEnv* env, jobject obj) {
+  if (IsJNIEnumValue(env, obj, "org/cef/network/CefCookie$SameSite",
+                     "CEF_COOKIE_SAME_SITE_NO_RESTRICTION"))
+    return CEF_COOKIE_SAME_SITE_NO_RESTRICTION;
+  if (IsJNIEnumValue(env, obj, "org/cef/network/CefCookie$SameSite",
+                     "CEF_COOKIE_SAME_SITE_LAX_MODE"))
+    return CEF_COOKIE_SAME_SITE_LAX_MODE;
+  if (IsJNIEnumValue(env, obj, "org/cef/network/CefCookie$SameSite",
+                     "CEF_COOKIE_SAME_SITE_STRICT_MODE"))
+    return CEF_COOKIE_SAME_SITE_STRICT_MODE;
+  return CEF_COOKIE_SAME_SITE_UNSPECIFIED;
+}
+
+cef_cookie_priority_t GetJNICookiePriority(JNIEnv* env, jobject obj) {
+  if (IsJNIEnumValue(env, obj, "org/cef/network/CefCookie$Priority",
+                     "CEF_COOKIE_PRIORITY_LOW"))
+    return CEF_COOKIE_PRIORITY_LOW;
+  if (IsJNIEnumValue(env, obj, "org/cef/network/CefCookie$Priority",
+                     "CEF_COOKIE_PRIORITY_HIGH"))
+    return CEF_COOKIE_PRIORITY_HIGH;
+  return CEF_COOKIE_PRIORITY_MEDIUM;
+}
+
 CefCookie GetJNICookie(JNIEnv* env, jobject jcookie) {
   CefCookie cookie;
 
@@ -51,37 +74,17 @@ CefCookie GetJNICookie(JNIEnv* env, jobject jcookie) {
     cookie.expires = expires;
   }
 
-  // CefCookie starts with CEF_COOKIE_SAME_SITE_UNSPECIFIED and
-  // CEF_COOKIE_PRIORITY_MEDIUM.
   jobject obj_same_site = nullptr;
   if (GetJNIFieldObject(env, cls, jcookie, "sameSite", &obj_same_site,
                         "Lorg/cef/network/CefCookie$SameSite;")) {
     ScopedJNIObjectLocal same_site(env, obj_same_site);
-    if (IsJNIEnumValue(env, same_site, "org/cef/network/CefCookie$SameSite",
-                       "CEF_COOKIE_SAME_SITE_NO_RESTRICTION")) {
-      cookie.same_site = CEF_COOKIE_SAME_SITE_NO_RESTRICTION;
-    } else if (IsJNIEnumValue(env, same_site,
-                              "org/cef/network/CefCookie$SameSite",
-                              "CEF_COOKIE_SAME_SITE_LAX_MODE")) {
-      cookie.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
-    } else if (IsJNIEnumValue(env, same_site,
-                              "org/cef/network/CefCookie$SameSite",
-                              "CEF_COOKIE_SAME_SITE_STRICT_MODE")) {
-      cookie.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
-    }
+    cookie.same_site = GetJNICookieSameSite(env, same_site);
   }
   jobject obj_priority = nullptr;
   if (GetJNIFieldObject(env, cls, jcookie, "priority", &obj_priority,
                         "Lorg/cef/network/CefCookie$Priority;")) {
     ScopedJNIObjectLocal priority(env, obj_priority);
-    if (IsJNIEnumValue(env, priority, "org/cef/network/CefCookie$Priority",
-                       "CEF_COOKIE_PRIORITY_LOW")) {
-      cookie.priority = CEF_COOKIE_PRIORITY_LOW;
-    } else if (IsJNIEnumValue(env, priority,
-                              "org/cef/network/CefCookie$Priority",
-                              "CEF_COOKIE_PRIORITY_HIGH")) {
-      cookie.priority = CEF_COOKIE_PRIORITY_HIGH;
-    }
+    cookie.priority = GetJNICookiePriority(env, priority);
   }
 
   return cookie;
